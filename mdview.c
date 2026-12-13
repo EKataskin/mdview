@@ -2989,11 +2989,12 @@ static void build_css(StrBuf* sb, int zoomPercent) {
     /* Keep settings and palettes independent of editable stylesheets. */
     sb_append(sb,"</style><style>");
     char tmp[512], font[256];
+    int rawHundredths = g_settings.rawFontSize * zoomPercent;
     if (!WideCharToMultiByte(CP_UTF8,0,g_settings.rawFontName,-1,font,sizeof(font),NULL,NULL))
         strcpy_s(font,sizeof(font),MDVIEW_RAW_FONT_NAME_A);
     sprintf_s(tmp,sizeof(tmp),"body{font-size:%dpx;}"
-              "#mdv-raw-pane{font-family:'%s',Consolas,'Courier New',monospace;font-size:%dpt;}",
-              MDVIEW_BASE_FONT_PX*zoomPercent/100,font,g_settings.rawFontSize);
+              "#mdv-raw-pane{font-family:'%s',Consolas,'Courier New',monospace;font-size:%d.%02dpt;}",
+              MDVIEW_BASE_FONT_PX*zoomPercent/100,font,rawHundredths/100,rawHundredths%100);
     sb_append(sb,tmp);
     sb_append(sb,"</style><style id=\"mdv-palette\">");
     append_theme_css(sb,0);
@@ -3007,7 +3008,7 @@ static void build_css(StrBuf* sb, int zoomPercent) {
 static void build_js(StrBuf* sb, ViewMode view, int wrap, int zoomPercent, int fitPercent) {
     /* Initial values from settings */
     char init[256];
-    _snprintf(init,sizeof(init),"<script>var mdvZoom=%d,mdvFitPercent=%d,ln=%d,tt=null,mdvInitialView=%d,mdvWordWrap=%d,mdvRawFont=%d,zmin=%d,zmax=%d,zdef=%d,zstep=%d,zbase=%d;",
+    _snprintf(init,sizeof(init),"<script>var mdvZoom=%d,mdvFitPercent=%d,ln=%d,tt=null,mdvViewMode=%d,mdvWordWrap=%d,mdvRawFont=%d,zmin=%d,zmax=%d,zdef=%d,zstep=%d,zbase=%d;",
               zoomPercent,fitPercent,g_settings.lineNums,view,wrap,g_settings.rawFontSize,
               MDVIEW_ZOOM_MIN,MDVIEW_ZOOM_MAX,MDVIEW_ZOOM_DEFAULT,MDVIEW_ZOOM_STEP,MDVIEW_BASE_FONT_PX);
     sb_append(sb, init);
@@ -3016,8 +3017,8 @@ static void build_js(StrBuf* sb, ViewMode view, int wrap, int zoomPercent, int f
     /* Toast */
     "function toast(m){var t=document.getElementById('mdv-toast');t.innerText=m;t.className='on';"
     "if(tt)clearTimeout(tt);tt=setTimeout(function(){t.className=''},1500)}"
-    "var mdvViewMode=0,mdvPreviewY=0,mdvSourceY=0,mdvSourceX=0;"
-    "var mdvRawActive=0,mdvRawDragging=0,mdvRenderDragging=0,mdvRawSelStart=-1,mdvRawSelEnd=-1,mdvLastX=8,mdvLastY=8,mdvSyncHitTimer=null,mdvPaneRestoreTimer=null;"
+    "var mdvPreviewY=0,mdvSourceY=0,mdvSourceX=0;"
+    "var mdvRawActive=mdvViewMode===1,mdvRawDragging=0,mdvRenderDragging=0,mdvRawSelStart=-1,mdvRawSelEnd=-1,mdvLastX=8,mdvLastY=8,mdvSyncHitTimer=null,mdvPaneRestoreTimer=null;"
     "function mdvRenderPane(){return document.getElementById('mdv-render-pane')}"
     "function mdvRawPane(){return document.getElementById('mdv-raw-pane')}"
     "function mdvIsSplit(){return mdvViewMode===2}"
@@ -3441,7 +3442,7 @@ static void build_js(StrBuf* sb, ViewMode view, int wrap, int zoomPercent, int f
     "b.className=c+(mdvWordWrap?' mdv-wrap':'');if(mdvWordWrap)mdvRawPane().scrollLeft=0;}"
     "function mdvToggleWrap(){mdvWordWrap=mdvWordWrap?0:1;mdvApplyWrap();up();toast(mdvWordWrap?'Source word wrap ON':'Source word wrap OFF');}"
     "function mdvSetView(mode){var b=document.body,r=mdvRawPane(),old=mdvViewMode,c,toc,query=flq;"
-    "mdvInitialView=mode;if(mode===old)return;"
+    "if(mode===old)return;"
     "if(old!==1)mdvPreviewY=mdvScrollY();"
     "if(old!==0){mdvSourceY=r.scrollTop;mdvSourceX=r.scrollLeft;}"
     "mdvViewMode=mode;mdvRawActive=mode===1||(mode===2&&old===1);"
@@ -3450,7 +3451,7 @@ static void build_js(StrBuf* sb, ViewMode view, int wrap, int zoomPercent, int f
     "b.className=c+(mode===2?' mdv-split':mode===1?' mdv-code':'');"
     "if(mode===1){toc=document.getElementById('mdv-toc');if(toc)toc.className='';b.style.marginRight='0';}"
     "mdvSourceZoom();"
-    "if(mode!==1){if(old===1)initMermaid();syncMermaidTypography();fitImages();}"
+    "if(mode!==1){if(old===1){initMermaid();initCollapse();}syncMermaidTypography();fitImages();}"
     "if(mode!==0){r.scrollTop=mdvSourceY;r.scrollLeft=mdvWordWrap?0:mdvSourceX;}"
     "if(mode!==1)mdvSetScrollY(mdvPreviewY);"
     "if(query){if(mode===1||old===1)df(query,flmc,flww);else ufh();}"
@@ -3557,7 +3558,8 @@ static void build_js(StrBuf* sb, ViewMode view, int wrap, int zoomPercent, int f
     "}\n"
 
     /* Expand/collapse for long blocks */
-    "function initCollapse(){"
+    "var mdvCollapseReady=false;"
+    "function initCollapse(){if(mdvCollapseReady||mdvViewMode===1)return;mdvCollapseReady=true;"
     "var blocks=mdvQSA(document,'pre,blockquote');"
     "for(var i=0;i<blocks.length;i++){"
     "var b=blocks[i];if(b.id==='mdv-raw-pane')continue;if(b.scrollHeight>420){"
@@ -5635,9 +5637,10 @@ static void build_js(StrBuf* sb, ViewMode view, int wrap, int zoomPercent, int f
     "document.getElementById('mdv-help').className='';return false}"
     "};"
 
-    /* Init */
-    "window.onresize=function(){syncMermaidTypography();fitImages()};"
-    "window.onload=function(){"
+    /* The script follows the document content. Do not wait for images to lay out text. */
+    "window.onresize=function(){if(mdvViewMode!==1){syncMermaidTypography();fitImages()}};"
+    "window.onload=function(){up()};"
+    "(function(){"
     "var inp=document.getElementById('mdv-fi');if(inp){"
     "var trig=function(){var s=inp;if(s._db)clearTimeout(s._db);"
     "s._db=setTimeout(function(){qf(0)},250)};"
@@ -5654,13 +5657,11 @@ static void build_js(StrBuf* sb, ViewMode view, int wrap, int zoomPercent, int f
     "if(rp){rp.onscroll=up;rp.onmousedown=mdvRenderDragStart;rp.onselectstart=function(){return !mdvRawDragging};rp.oncontextmenu=rp.onmousedown;}"
     "if(rawp){rawp.onmousedown=mdvRawDragStart;rawp.onmousemove=mdvRawDragMove;rawp.onmouseup=mdvRawDragEnd;rawp.onselectstart=function(){return !mdvRenderDragging};rawp.oncontextmenu=mdvRawDragStart;rawp.onscroll=up;}"
     "document.onmouseup=function(e){if(mdvRawDragging)mdvRawDragEnd(e||window.event);else if(mdvRenderDragging)mdvEndPaneDrag();return true};"
-    "document.body.className+=' mdv-fit';mdvApplyFit();fitImages();initMermaid();shAll();initCollapse();initDetailsFallback();initLinkTooltips();"
+    "if(mdvViewMode!==1){fitImages();initMermaid();}shAll();initCollapse();initDetailsFallback();initLinkTooltips();"
     "if(ln){ln=0;tl();}"
-    "if(document.documentMode&&document.documentMode<10)document.body.className+=' mdv-legacy-wrap';"
-    "mdvApplyWrap();mdvSetView(mdvInitialView);"
     "usv();"
     "ucc();"
-    "up()};"
+    "up()})();"
     "</script>");
 }
 
@@ -5913,45 +5914,49 @@ static void save_current_settings(IWebBrowser2* pB) {
     }
 }
 
+/* Both initial load and navigation must start with the final layout, before
+   MSHTML can paint any Markdown or wait for images to finish loading. */
+static char* build_document(const char* md, const char* file, int dark, ViewMode view,
+                            int wrap, int zoomPercent, int fitPercent) {
+    char* body = md_to_html(md, file);
+    if (!body) return NULL;
+    char* rawHtml = md_to_raw_html(md);
+    char* full = NULL;
+    StrBuf cssBuf = {0}, jsBuf = {0};
+    if (rawHtml && sb_init(&cssBuf) && sb_init(&jsBuf)) {
+        build_css(&cssBuf,zoomPercent);
+        build_js(&jsBuf,view,wrap,zoomPercent,fitPercent);
+        const char* ui = get_ui();
+        size_t fl = strlen(body) + strlen(rawHtml) + cssBuf.len + jsBuf.len + strlen(ui) + 1536;
+        full = (char*)malloc(fl);
+        if (full) {
+            snprintf(full, fl,
+                "<!DOCTYPE html><html class=\"%s\"><head>"
+                "<meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\">"
+                "<meta charset=\"utf-8\"><style>%s</style></head>"
+                "<body class=\"%s mdv-fit%s%s\">"
+                "<script>if(document.documentMode&&document.documentMode<10)"
+                "document.body.className+=' mdv-legacy-wrap';</script>"
+                "%s<div id=\"mdv-layout\"><div id=\"mdv-render-pane\">"
+                "<div id=\"mdv-ct\" style=\"width:%d%%\">%s</div></div>"
+                "<pre id=\"mdv-raw-pane\">%s</pre></div>%s</body></html>",
+                dark ? "mdv-dark" : "mdv-light", cssBuf.data, dark ? "mdv-dark dark" : "mdv-light",
+                wrap ? " mdv-wrap" : "", view==VIEW_SPLIT ? " mdv-split" : view==VIEW_CODE ? " mdv-code" : "",
+                ui, fitPercent, body, rawHtml, jsBuf.data);
+        }
+    }
+    free(body);
+    free(rawHtml);
+    free(cssBuf.data);
+    free(jsBuf.data);
+    return full;
+}
+
 static int load_file_into_existing_view(MDViewData* d, const char* fileUtf8) {
-    char* md;
-    char* body;
-    char* rawHtml;
-    char* full;
-    StrBuf cssBuf;
-    StrBuf jsBuf;
-    const char* ui;
-    size_t fl;
-    int dark;
-
     if (!d || !d->pBrowser || !fileUtf8) return LISTPLUGIN_ERROR;
-
-    md = read_file_utf8(fileUtf8);
+    char* md = read_file_utf8(fileUtf8);
     if (!md) return LISTPLUGIN_ERROR;
-    body = md_to_html(md, fileUtf8);
-    if (!body) {
-        free(md);
-        return LISTPLUGIN_ERROR;
-    }
-    rawHtml = md_to_raw_html(md);
-    if (!rawHtml) {
-        free(md);
-        free(body);
-        return LISTPLUGIN_ERROR;
-    }
-
-    sb_init(&cssBuf);
-    sb_init(&jsBuf);
-    if (!cssBuf.data || !jsBuf.data) {
-        free(md);
-        free(body);
-        free(rawHtml);
-        if (cssBuf.data) free(cssBuf.data);
-        if (jsBuf.data) free(jsBuf.data);
-        return LISTPLUGIN_ERROR;
-    }
-
-    dark = resolve_color_theme(d->listerFlags);
+    int dark = resolve_color_theme(d->listerFlags);
     MDViewHtmlState state;
     int wrap=g_settings.wordWrap;
     int zoomPercent=g_settings.zoomPercent;
@@ -5962,37 +5967,25 @@ static int load_file_into_existing_view(MDViewData* d, const char* fileUtf8) {
         zoomPercent=state.zoomPercent;
         fitPercent=state.fitPercent;
     }
-    build_css(&cssBuf,zoomPercent);
-    build_js(&jsBuf,d->viewMode,wrap,zoomPercent,fitPercent);
-    ui = get_ui();
-
-    fl = strlen(body) + strlen(rawHtml) + cssBuf.len + jsBuf.len + strlen(ui) + 1536;
-    full = (char*)malloc(fl);
+    char* full = build_document(md,fileUtf8,dark,d->viewMode,wrap,zoomPercent,fitPercent);
     if (!full) {
         free(md);
-        free(body);
-        free(rawHtml);
-        free(cssBuf.data);
-        free(jsBuf.data);
         return LISTPLUGIN_ERROR;
     }
 
-    snprintf(full, fl,
-        "<!DOCTYPE html><html%s><head>"
-        "<meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\">"
-        "<meta charset=\"utf-8\"><style>%s</style></head><body%s>"
-        "%s<div id=\"mdv-layout\"><div id=\"mdv-render-pane\"><div id=\"mdv-ct\">%s</div></div><pre id=\"mdv-raw-pane\">%s</pre></div>%s</body></html>",
-        dark ? " class=\"mdv-dark\"" : " class=\"mdv-light\"", cssBuf.data, dark ? " class=\"mdv-dark dark\"" : " class=\"mdv-light\"", ui, body, rawHtml, jsBuf.data);
-
     d->darkTheme=dark;
     d->paletteRevision=g_paletteRevision;
+    /* Keep the previous frame while the browser navigates through about:blank. */
+    HWND server = d->hwndIEServer;
+    int suspend = server && IsWindowVisible(server);
+    if (suspend) SendMessageW(server,WM_SETREDRAW,FALSE,0);
     navigate_to_html(d->pBrowser, full);
+    if (suspend && IsWindow(server)) {
+        SendMessageW(server,WM_SETREDRAW,TRUE,0);
+        RedrawWindow(server,NULL,NULL,RDW_INVALIDATE | RDW_ALLCHILDREN);
+    }
 
     free(full);
-    free(body);
-    free(rawHtml);
-    free(cssBuf.data);
-    free(jsBuf.data);
     if (d->mdUtf8) free(d->mdUtf8);
     d->mdUtf8 = md;
     d->rawCharCount = utf8_char_count(md);
@@ -6101,49 +6094,15 @@ __declspec(dllexport) HWND __stdcall ListLoad(HWND pw, char* file, int flags) {
     load_settings();
 
     char* md=read_file_utf8(file); if(!md)return NULL;
-    char* body=md_to_html(md, file);
-    char* rawHtml = NULL;
-    if(!body){
-        free(md);
-        return NULL;
-    }
-    rawHtml = md_to_raw_html(md);
-    if(!rawHtml){
-        free(body);
-        free(md);
-        return NULL;
-    }
-
-    /* Determine theme: saved preference, or auto-detect */
     int dark = resolve_color_theme(flags);
-
-    /* Build CSS and JS dynamically with current settings */
-    StrBuf cssBuf; sb_init(&cssBuf); build_css(&cssBuf,g_settings.zoomPercent);
-    StrBuf jsBuf;  sb_init(&jsBuf);  build_js(&jsBuf,VIEW_PREVIEW,g_settings.wordWrap,g_settings.zoomPercent,g_settings.fitPercent);
-    const char* ui = get_ui();
-
-    size_t fl=strlen(body)+strlen(rawHtml)+cssBuf.len+jsBuf.len+strlen(ui)+1536;
-    char* full=(char*)malloc(fl);
-    if (!full) {
-        free(body);
-        free(rawHtml);
-        free(cssBuf.data);
-        free(jsBuf.data);
-        free(md);
-        return NULL;
-    }
-    snprintf(full,fl,
-        "<!DOCTYPE html><html%s><head>"
-        "<meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\">"
-        "<meta charset=\"utf-8\"><style>%s</style></head><body%s>"
-        "%s<div id=\"mdv-layout\"><div id=\"mdv-render-pane\"><div id=\"mdv-ct\">%s</div></div><pre id=\"mdv-raw-pane\">%s</pre></div>%s</body></html>",
-        dark?" class=\"mdv-dark\"":" class=\"mdv-light\"", cssBuf.data, dark?" class=\"mdv-dark dark\"":" class=\"mdv-light\"", ui, body, rawHtml, jsBuf.data);
-    free(body); free(rawHtml); free(cssBuf.data); free(jsBuf.data);
+    char* full = build_document(md,file,dark,VIEW_PREVIEW,g_settings.wordWrap,
+                                g_settings.zoomPercent,g_settings.fitPercent);
+    if (!full) { free(md); return NULL; }
 
     RECT rc; GetClientRect(pw,&rc);
     if (!ensure_container_class()) { free(full); free(md); return NULL; }
     HWND hwnd=CreateWindowExW(0,CLASS_NAME,L"MDView",
-        WS_CHILD|WS_VISIBLE|WS_CLIPCHILDREN,0,0,rc.right,rc.bottom,pw,NULL,g_hInstance,NULL);
+        WS_CHILD|WS_CLIPCHILDREN,0,0,rc.right,rc.bottom,pw,NULL,g_hInstance,NULL);
     if(!hwnd){
         UnregisterClassW(CLASS_NAME, g_hInstance);
         free(full); free(md); return NULL;
@@ -6176,7 +6135,9 @@ __declspec(dllexport) HWND __stdcall ListLoad(HWND pw, char* file, int flags) {
 
     layout_views(data);
     IWebBrowser2_put_Silent(data->pBrowser, VARIANT_TRUE);
+    /* Keep the empty WebBrowser hidden until the page has been written. */
     navigate_to_html(data->pBrowser,full); free(full);
+    ShowWindow(hwnd,SW_SHOWNOACTIVATE);
 
     IOleObject_DoVerb(data->pOleObj, OLEIVERB_UIACTIVATE, NULL,
                       (IOleClientSite*)&site->clientSite, 0, hwnd, &rc);
