@@ -56,7 +56,7 @@ The repository includes a dedicated `ReleaseXP|Win32` Visual Studio configuratio
 - **Adjustable layout** - zoom from 50% to 500% in steps of 5 percentage points with `Ctrl+MouseWheel`, keyboard shortcuts, or the context menu. `Ctrl+0` resets zoom to 100%. Split view scales the preview and source together
 - **Line numbers** - toggle on code blocks with `Ctrl+L`
 - **Table of Contents** - press `Ctrl+T` in Preview or Split to toggle the heading list. MDView saves your choice immediately in `[MDView]` as `TocVisible=1` or `0` (default). Code view temporarily hides the sidebar.
-- **Find in page** - compact advanced search with match highlighting, whole-word, case-sensitive, live search, and optional explicit start-search mode
+- **Find in page** - search as you type or start manually. Whole-word search supports Cyrillic. Preview and Split treat a phrase spanning inline formatting as one match. Code searches the literal Markdown source. Use `F3` and `Shift+F3` to move between matches.
 - **Tooltip on links** - hovering a link shows the resolved target URL
 - **Relative link and image handling** - local Markdown links, Markdown images, and HTML `<img src>` paths resolve against the current document. HTML images retain their declared dimensions and paragraph alignment.
 - **Full character filename support** - Markdown files whose names contain accented, symbolic, or non-ASCII characters open through the Unicode Windows file API instead of falling back to Total Commander's plain-text viewer
