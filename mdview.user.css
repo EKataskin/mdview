@@ -16,3 +16,18 @@
     margin: 0.5em 0;
 }
 */
+
+/* Restore larger headings (current defaults are 1.6em, 1.4em and 1.2em). */
+/*
+h1 { font-size: 2em; }
+h2 { font-size: 1.5em; }
+h3 { font-size: 1.25em; }
+*/
+
+/* Add more space around headings (defaults are 1em above and 0.4em below). */
+/*
+h1, h2, h3, h4, h5, h6 {
+    margin-top: 1.4em;
+    margin-bottom: 0.6em;
+}
+*/

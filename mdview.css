@@ -87,13 +87,13 @@ body.dark .mdv-sync-hit { outline-color: #ff7b72; background: #3a2424; }
 }
 
 /* Headings, links and code */
-h1, h2, h3, h4, h5, h6 { color: #1a1a1a; margin-top: 1.4em; margin-bottom: .6em; font-weight: 600; }
+h1, h2, h3, h4, h5, h6 { color: #1a1a1a; margin-top: 1em; margin-bottom: 0.4em; font-weight: 600; }
 body.dark h1, body.dark h2, body.dark h3, body.dark h4, body.dark h5, body.dark h6 { color: #e0e0e0; }
 #mdv-ct>:first-child { margin-top: 0; }
-h1 { font-size: 2em; padding-bottom: .3em; border-bottom: 1px solid #e1e4e8; }
-h2 { font-size: 1.5em; padding-bottom: .25em; border-bottom: 1px solid #e1e4e8; }
+h1 { font-size: 1.6em; padding-bottom: .3em; border-bottom: 1px solid #e1e4e8; }
+h2 { font-size: 1.4em; padding-bottom: .25em; border-bottom: 1px solid #e1e4e8; }
 body.dark h1, body.dark h2 { border-bottom-color: #444; }
-h3 { font-size: 1.25em; }
+h3 { font-size: 1.2em; }
 a { color: #0366d6; text-decoration: none; }
 a:hover { text-decoration: underline; }
 body.dark a { color: #569cd6; }

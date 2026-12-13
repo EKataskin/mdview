@@ -74,6 +74,7 @@ The repository includes a dedicated `ReleaseXP|Win32` Visual Studio configuratio
 - **TC copy as text support** - Total Commander "Copy as text" exports only the rendered markdown text, without the viewer status overlays
 - **Expand / collapse** - long code blocks and blockquotes are collapsed by default with a "Show more" button
 - **Raw HTML collapsible sections** - block-level `<details>` / `<summary>` sections are preserved, with a viewer fallback for older MSHTML engines that do not implement native HTML5 details controls
+- **Fit to** - choose 100% (default), 80%, 65% or 50% of the preview pane width in the context menu. The document stays centered and the font size stays the same. Each window keeps its setting when you switch files. New windows use your last choice.
 - **Persistent settings** - font size, theme, line numbers, and raw view settings are saved and restored between sessions
 - **Print support** - `Ctrl+P` renders a clean printable version
 - **Progress bar** - subtle reading position indicator at the top of the viewport
@@ -155,7 +156,7 @@ Keep the `Themes` folder beside the installed plugin. Palettes use the existing 
 
 ## Custom CSS
 
-Open [mdview.user.css](mdview.user.css) beside `mdview.wlx` or `mdview.wlx64`. Uncomment either example or add your own rules. Save the file as UTF-8 and reopen the Markdown document to apply your changes. Both plugin builds use the same stylesheet.
+Open [mdview.user.css](mdview.user.css) beside `mdview.wlx` or `mdview.wlx64`. Uncomment an example or add your own rules. Save the file as UTF-8 and reopen the Markdown document to apply your changes. Both plugin builds use the same stylesheet.
 
 For tighter text in Preview and the rendered half of Split, start with this rule.
 
@@ -307,7 +308,7 @@ MDView implements a subset of CommonMark and GitHub Markdown in the built-in par
 | ----------------- | -------------------------------------------------------------------------------------------------- |
 | `mdview.c`        | Main plugin source                                                                                 |
 | `mdview.css`      | Default stylesheet for the document and viewer controls                                            |
-| `mdview.user.css` | Personal CSS overrides with two commented examples                                                 |
+| `mdview.user.css` | Personal CSS overrides with commented examples                                                     |
 | `mdview.def`      | DLL export definitions                                                                             |
 | `resource.rc`     | Windows version information and embedded stylesheet                                               |
 | `resource.h`      | Shared version-number macros used by the resource script                                           |

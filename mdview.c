@@ -136,13 +136,17 @@ static void js_find_apply(MDViewData*, const wchar_t*, int, int);
 #define MDVIEW_ZOOM_MAX 500
 #define MDVIEW_ZOOM_STEP 5
 
+#define MDVIEW_FIT_DEFAULT 100
+static const int fitPercents[] = { MDVIEW_FIT_DEFAULT, 80, 65, 50 };
+enum { MDVIEW_FIT_COUNT = _countof(fitPercents) };
+
 static char g_iniPath[MAX_PATH] = { 0 };
 static int g_hasListerHost;
 
 typedef struct {
     int zoomPercent;
     int colorTheme;  /* 0 = Windows, 1 = light, 2 = dark, 3 = Total Commander */
-    int maxWidth;    /* 0 = fit to window */
+    int fitPercent;  /* Percentage of the preview pane width */
     int lineNums;    /* 0 or 1 */
     int rawFontSize; /* raw text font size */
     wchar_t rawFontName[64]; /* raw text font name */
@@ -150,7 +154,7 @@ typedef struct {
     int wordWrap;
 } MDVSettings;
 
-static MDVSettings g_settings = { MDVIEW_ZOOM_DEFAULT, 0, 0, 0, MDVIEW_RAW_FONT_PT, MDVIEW_RAW_FONT_NAME, {{0}}, 0 };
+static MDVSettings g_settings = { MDVIEW_ZOOM_DEFAULT, 0, MDVIEW_FIT_DEFAULT, 0, MDVIEW_RAW_FONT_PT, MDVIEW_RAW_FONT_NAME, {{0}}, 0 };
 
 static unsigned g_paletteRevision;
 
@@ -164,6 +168,13 @@ static int load_zoom_percent(void) {
     if (zoom <= MDVIEW_ZOOM_MIN) return MDVIEW_ZOOM_MIN;
     if (zoom >= MDVIEW_ZOOM_MAX) return MDVIEW_ZOOM_MAX;
     return (zoom + MDVIEW_ZOOM_STEP / 2) / MDVIEW_ZOOM_STEP * MDVIEW_ZOOM_STEP;
+}
+
+static int load_fit_percent(void) {
+    int percent = (int)GetPrivateProfileIntA("MDView", "FitPercent", MDVIEW_FIT_DEFAULT, g_iniPath);
+    for (int i = 0; i < MDVIEW_FIT_COUNT; ++i)
+        if (percent == fitPercents[i]) return percent;
+    return MDVIEW_FIT_DEFAULT;
 }
 
 static void load_settings(void) {
@@ -184,7 +195,7 @@ static void load_settings(void) {
             ++g_paletteRevision;
         }
     }
-    g_settings.maxWidth = 0;
+    g_settings.fitPercent = load_fit_percent();
     g_settings.lineNums = GetPrivateProfileIntA("MDView", "LineNumbers", 0, g_iniPath);
     g_settings.wordWrap = GetPrivateProfileIntA("MDView","WordWrap",0,g_iniPath)!=0;
     g_settings.rawFontSize = GetPrivateProfileIntA("MDView", "RawFontSize", MDVIEW_RAW_FONT_PT, g_iniPath);
@@ -373,7 +384,6 @@ enum {
     IDM_PRINT,
     IDM_TOP,
     IDM_TOGGLE_LINEWRAP,
-    IDM_WIDTH_TOGGLE,
     IDM_HELP,
     IDM_COPY,
     IDM_PASTE,
@@ -382,7 +392,8 @@ enum {
     IDM_CLOSE_SEARCH,
     IDM_VIEW_PREVIEW,
     IDM_VIEW_CODE,
-    IDM_WORD_WRAP
+    IDM_WORD_WRAP,
+    IDM_FIT_FIRST = 1100
 };
 
 static void exec_js(IWebBrowser2* pB, const wchar_t* code) {
@@ -638,7 +649,7 @@ static void sync_html_point(MDViewData* d, int x, int y) {
 
 typedef struct {
     int zoomPercent;
-    int maxWidth;
+    int fitPercent;
     int lineNums;
     int darkMode;
     int findVisible;
@@ -658,13 +669,13 @@ static int get_html_state(MDViewData* d, MDViewHtmlState* st) {
         L"(function(){var fb=document.getElementById('mdv-fb'),toc=document.getElementById('mdv-toc'),"
         L"h=document.getElementById('mdv-help'),a=document.activeElement,"
         L"ed=(!!a&&((a.tagName==='INPUT')||(a.tagName==='TEXTAREA')||a.isContentEditable));"
-        L"document.title='MDVSTATE:'+mdvZoom+','+mw+','+ln+','+(document.body.className.indexOf('dark')>=0?1:0)+','+"
+        L"document.title='MDVSTATE:'+mdvZoom+','+mdvFitPercent+','+ln+','+(document.body.className.indexOf('dark')>=0?1:0)+','+"
         L"((fb&&fb.className.indexOf('on')>=0)?1:0)+','+((toc&&toc.className.indexOf('on')>=0)?1:0)+','+"
         L"((h&&h.className.indexOf('on')>=0)?1:0)+','+((typeof fm!=='undefined'&&fm&&fm.length)?1:0)+','+(ed?1:0)+','+mdvViewMode+','+mdvWordWrap;})();");
     if (!get_document_title_utf8(d->pBrowser, t, (int)sizeof(t))) return 0;
     if (strncmp(t, "MDVSTATE:", 9) != 0) return 0;
     return sscanf_s(t + 9, "%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d",
-        &st->zoomPercent, &st->maxWidth, &st->lineNums, &st->darkMode,
+        &st->zoomPercent, &st->fitPercent, &st->lineNums, &st->darkMode,
         &st->findVisible, &st->tocVisible, &st->helpVisible,
         &st->hasMatches, &st->editableActive, &st->viewMode, &st->wordWrap) == 11;
 }
@@ -735,6 +746,20 @@ static void toggle_split_view(MDViewData* d) {
 }
 
 
+static void append_fit_menu(HMENU parent, int percent) {
+    HMENU menu = CreatePopupMenu();
+    if (!menu) return;
+    for (int i = 0; i < MDVIEW_FIT_COUNT; ++i) {
+        wchar_t label[24];
+        swprintf_s(label, _countof(label), L"Fit %d%%", fitPercents[i]);
+        AppendMenuW(menu, MF_STRING, IDM_FIT_FIRST + i, label);
+        if (fitPercents[i] == percent)
+            CheckMenuRadioItem(menu, i, i, i, MF_BYPOSITION);
+    }
+    if (!AppendMenuW(parent, MF_POPUP, (UINT_PTR)menu, L"Fit to"))
+        DestroyMenu(menu);
+}
+
 static void show_context_menu(MDViewData* d, HWND hwnd, int x, int y) {
     if (!d) return;
     MDViewHtmlState st;
@@ -778,7 +803,7 @@ static void show_context_menu(MDViewData* d, HWND hwnd, int x, int y) {
     AppendMenuW(hMenu, MF_STRING | ((hasState && st.lineNums) ? MF_CHECKED : 0), IDM_TOGGLE_LINEWRAP, L"Line numbers\tCtrl+L");
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
 
-    AppendMenuW(hMenu, MF_STRING | ((!hasState || st.maxWidth == 0) ? MF_CHECKED : 0), IDM_WIDTH_TOGGLE, L"Fit to window");
+    append_fit_menu(hMenu, hasState ? st.fitPercent : g_settings.fitPercent);
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
 
     AppendMenuW(hMenu, MF_STRING, IDM_HELP, L"Help\tF1");
@@ -793,6 +818,16 @@ static void show_context_menu(MDViewData* d, HWND hwnd, int x, int y) {
     int cmd = (int)TrackPopupMenu(hMenu, flags, x, y, 0, hwnd, NULL);
     DestroyMenu(hMenu);
 
+    if (cmd >= IDM_FIT_FIRST && cmd < IDM_FIT_FIRST + MDVIEW_FIT_COUNT) {
+        int percent = fitPercents[cmd - IDM_FIT_FIRST];
+        wchar_t js[48];
+        swprintf_s(js, _countof(js), L"mdvSetFit(%d)", percent);
+        exec_js(d->pBrowser, js);
+        /* Closing another viewer must not overwrite this choice. */
+        g_settings.fitPercent = percent;
+        save_setting_int("FitPercent", percent);
+        return;
+    }
     if (cmd>=IDM_COLOR_THEME) { apply_theme_command(d,cmd,themes,themeCount); return; }
     switch (cmd) {
     case IDM_COPY:
@@ -848,10 +883,6 @@ static void show_context_menu(MDViewData* d, HWND hwnd, int x, int y) {
     case IDM_TOGGLE_LINEWRAP:
         exec_js(d->pBrowser, L"tl()");
         break;
-    case IDM_WIDTH_TOGGLE:
-        exec_js(d->pBrowser, L"fw()");
-        break;
-
     case IDM_HELP:
         exec_js(d->pBrowser, L"th()");
         break;
@@ -2964,10 +2995,6 @@ static void build_css(StrBuf* sb, int zoomPercent) {
               "#mdv-raw-pane{font-family:'%s',Consolas,'Courier New',monospace;font-size:%dpt;}",
               MDVIEW_BASE_FONT_PX*zoomPercent/100,font,g_settings.rawFontSize);
     sb_append(sb,tmp);
-    if (g_settings.maxWidth>0) {
-        sprintf_s(tmp,sizeof(tmp),"#mdv-ct{max-width:%dpx;}",g_settings.maxWidth);
-        sb_append(sb,tmp);
-    }
     sb_append(sb,"</style><style id=\"mdv-palette\">");
     append_theme_css(sb,0);
     append_theme_css(sb,1);
@@ -2977,11 +3004,11 @@ static void build_css(StrBuf* sb, int zoomPercent) {
 
 /* --- JavaScript --- */
 
-static void build_js(StrBuf* sb, ViewMode view, int wrap, int zoomPercent) {
+static void build_js(StrBuf* sb, ViewMode view, int wrap, int zoomPercent, int fitPercent) {
     /* Initial values from settings */
     char init[256];
-    _snprintf(init,sizeof(init),"<script>var mdvZoom=%d,mw=%d,ln=%d,tt=null,mdvInitialView=%d,mdvWordWrap=%d,mdvRawFont=%d,zmin=%d,zmax=%d,zdef=%d,zstep=%d,zbase=%d;",
-              zoomPercent,g_settings.maxWidth,g_settings.lineNums,view,wrap,g_settings.rawFontSize,
+    _snprintf(init,sizeof(init),"<script>var mdvZoom=%d,mdvFitPercent=%d,ln=%d,tt=null,mdvInitialView=%d,mdvWordWrap=%d,mdvRawFont=%d,zmin=%d,zmax=%d,zdef=%d,zstep=%d,zbase=%d;",
+              zoomPercent,fitPercent,g_settings.lineNums,view,wrap,g_settings.rawFontSize,
               MDVIEW_ZOOM_MIN,MDVIEW_ZOOM_MAX,MDVIEW_ZOOM_DEFAULT,MDVIEW_ZOOM_STEP,MDVIEW_BASE_FONT_PX);
     sb_append(sb, init);
 
@@ -3127,14 +3154,10 @@ static void build_js(StrBuf* sb, ViewMode view, int wrap, int zoomPercent) {
     "document.documentElement.className=dark?'mdv-dark':'mdv-light';"
     "b.className=(c?c+' ':'')+(dark?'mdv-dark dark':'mdv-light');}"
 
-    /* Fit to window */
-    "function afw(){var b=document.body,c=b.className||'';"
-    "if(mw===0){if(c.indexOf('mdv-fit')<0)b.className=(c?c+' ':'')+'mdv-fit';}"
-    "else{b.className=c.replace(/\\bmdv-fit\\b/g,'').replace(/^\\s+|\\s+$/g,'');}}"
-    "function fw(){var ct=document.getElementById('mdv-ct');"
-    "if(mw===0){mw=960;ct.style.maxWidth=mw+'px';toast('Fit to window OFF')}"
-    "else{mw=0;ct.style.maxWidth='none';toast('Fit to window ON')}"
-    "afw();syncMermaidTypography();fitImages();usv()}"
+    /* Width is relative to the preview pane, including in Split view. */
+    "function mdvApplyFit(){document.getElementById('mdv-ct').style.width=mdvFitPercent+'%'}"
+    "function mdvSetFit(percent){mdvFitPercent=percent;mdvApplyFit();"
+    "if(mdvViewMode!==1){syncMermaidTypography();fitImages();}usv();toast('Fit '+percent+'%')}"
 
     /* Line numbers toggle */
     "function tl(){"
@@ -3407,8 +3430,7 @@ static void build_js(StrBuf* sb, ViewMode view, int wrap, int zoomPercent) {
     "mh=vh>48?vh-32:vh;"
     "for(var i=0;i<imgs.length;i++){var im=imgs[i];"
     "if(!im._mdvFitHook){im._mdvFitHook=1;im.onload=function(){fitImages()};}"
-    "if(mw===0){im.style.maxWidth='100%';im.style.maxHeight=mh>0&&!im.getAttribute('width')&&!im.getAttribute('height')?mh+'px':'none';}"
-    "else{im.style.maxWidth='none';im.style.maxHeight='none';}}}"
+    "im.style.maxWidth='100%';im.style.maxHeight=mh>0&&!im.getAttribute('width')&&!im.getAttribute('height')?mh+'px':'none';}}"
 
     /* Help */
     "function th(){var h=document.getElementById('mdv-help');h.className=h.className==='on'?'':'on'}"
@@ -5632,7 +5654,7 @@ static void build_js(StrBuf* sb, ViewMode view, int wrap, int zoomPercent) {
     "if(rp){rp.onscroll=up;rp.onmousedown=mdvRenderDragStart;rp.onselectstart=function(){return !mdvRawDragging};rp.oncontextmenu=rp.onmousedown;}"
     "if(rawp){rawp.onmousedown=mdvRawDragStart;rawp.onmousemove=mdvRawDragMove;rawp.onmouseup=mdvRawDragEnd;rawp.onselectstart=function(){return !mdvRenderDragging};rawp.oncontextmenu=mdvRawDragStart;rawp.onscroll=up;}"
     "document.onmouseup=function(e){if(mdvRawDragging)mdvRawDragEnd(e||window.event);else if(mdvRenderDragging)mdvEndPaneDrag();return true};"
-    "afw();fitImages();initMermaid();shAll();initCollapse();initDetailsFallback();initLinkTooltips();"
+    "document.body.className+=' mdv-fit';mdvApplyFit();fitImages();initMermaid();shAll();initCollapse();initDetailsFallback();initLinkTooltips();"
     "if(ln){ln=0;tl();}"
     "if(document.documentMode&&document.documentMode<10)document.body.className+=' mdv-legacy-wrap';"
     "mdvApplyWrap();mdvSetView(mdvInitialView);"
@@ -5864,7 +5886,7 @@ static BOOL CALLBACK FindIEServerProc(HWND hwnd, LPARAM lParam) {
 static void save_current_settings(IWebBrowser2* pB) {
     if (!pB || !g_iniPath[0]) return;
     /* Read values from JS globals via execScript + document.title hack */
-    exec_js(pB, L"document.title=''+mdvZoom+','+mw+','+ln+','+mdvWordWrap");
+    exec_js(pB, L"document.title=''+mdvZoom+','+ln+','+mdvWordWrap");
     /* Now read the title back */
     IDispatch* pDisp = NULL;
     IWebBrowser2_get_Document(pB, &pDisp);
@@ -5880,12 +5902,11 @@ static void save_current_settings(IWebBrowser2* pB) {
         char title[128];
         WideCharToMultiByte(CP_UTF8, 0, bTitle, -1, title, sizeof(title), NULL, NULL);
         SysFreeString(bTitle);
-        int zoomPercent,rmw,rln,wrap;
-        if (sscanf_s(title,"%d,%d,%d,%d",&zoomPercent,&rmw,&rln,&wrap)!=4) return;
+        int zoomPercent,rln,wrap;
+        if (sscanf_s(title,"%d,%d,%d",&zoomPercent,&rln,&wrap)!=3) return;
         g_settings.wordWrap=wrap!=0;
         save_setting_int("WordWrap",g_settings.wordWrap);
         save_setting_int("ZoomPercent", zoomPercent);
-        save_setting_int("MaxWidth", rmw);
         save_setting_int("LineNumbers", rln);
         save_setting_int("RawFontSize", g_settings.rawFontSize);
         save_setting_str("RawFontName", g_settings.rawFontName);
@@ -5934,13 +5955,15 @@ static int load_file_into_existing_view(MDViewData* d, const char* fileUtf8) {
     MDViewHtmlState state;
     int wrap=g_settings.wordWrap;
     int zoomPercent=g_settings.zoomPercent;
+    int fitPercent=g_settings.fitPercent;
     if (get_html_state(d,&state)) {
         d->viewMode=(ViewMode)state.viewMode;
         wrap=state.wordWrap;
         zoomPercent=state.zoomPercent;
+        fitPercent=state.fitPercent;
     }
     build_css(&cssBuf,zoomPercent);
-    build_js(&jsBuf,d->viewMode,wrap,zoomPercent);
+    build_js(&jsBuf,d->viewMode,wrap,zoomPercent,fitPercent);
     ui = get_ui();
 
     fl = strlen(body) + strlen(rawHtml) + cssBuf.len + jsBuf.len + strlen(ui) + 1536;
@@ -6096,7 +6119,7 @@ __declspec(dllexport) HWND __stdcall ListLoad(HWND pw, char* file, int flags) {
 
     /* Build CSS and JS dynamically with current settings */
     StrBuf cssBuf; sb_init(&cssBuf); build_css(&cssBuf,g_settings.zoomPercent);
-    StrBuf jsBuf;  sb_init(&jsBuf);  build_js(&jsBuf,VIEW_PREVIEW,g_settings.wordWrap,g_settings.zoomPercent);
+    StrBuf jsBuf;  sb_init(&jsBuf);  build_js(&jsBuf,VIEW_PREVIEW,g_settings.wordWrap,g_settings.zoomPercent,g_settings.fitPercent);
     const char* ui = get_ui();
 
     size_t fl=strlen(body)+strlen(rawHtml)+cssBuf.len+jsBuf.len+strlen(ui)+1536;
