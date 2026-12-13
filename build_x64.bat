@@ -6,4 +6,8 @@ cl /LD /O1 /GL /Gy /Gw /DNDEBUG mdview.c mdview.def ^
   /link /OUT:x64\Release\mdview.wlx64 /IMPLIB:x64\Release\mdview.lib /LTCG /OPT:REF /OPT:ICF
 
 @if errorlevel 1 exit /b %errorlevel%
+@copy /Y "mdview.css" "x64\Release\mdview.css" >nul
+@if errorlevel 1 exit /b %errorlevel%
+@if not exist "x64\Release\mdview.user.css" copy "mdview.user.css" "x64\Release\mdview.user.css" >nul
+@if errorlevel 1 exit /b %errorlevel%
 @xcopy /D /Y /I "Themes\*.json" "x64\Release\Themes"

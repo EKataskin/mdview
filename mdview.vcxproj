@@ -152,6 +152,8 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="mdview.def" />
+    <None Include="mdview.css" />
+    <None Include="mdview.user.css" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="resource.rc" />
@@ -164,7 +166,10 @@
     <None Include="mdview_highlight.inc" />
     <MdviewPalette Include="$(MSBuildProjectDirectory)\Themes\*.json" />
   </ItemGroup>
-  <Target Name="CopyMdviewPalettes" AfterTargets="Build">
+  <Target Name="CopyMdviewAssets" AfterTargets="Build">
+    <Copy SourceFiles="$(MSBuildProjectDirectory)\mdview.css" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(MSBuildProjectDirectory)\mdview.user.css" DestinationFolder="$(OutDir)"
+          Condition="!Exists('$(OutDir)mdview.user.css')" />
     <Copy SourceFiles="@(MdviewPalette)" DestinationFolder="$(OutDir)Themes" SkipUnchangedFiles="true" />
   </Target>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

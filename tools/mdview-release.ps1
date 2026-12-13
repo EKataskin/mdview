@@ -121,7 +121,7 @@ function Build-Plugin([string] $MSBuild, [string] $Configuration, [string] $Plat
 
 function New-PluginArchive([string] $Work, [string] $Name, [string[]] $Binaries, [switch] $XP) {
     $layout = New-Item -Path (Join-Path $Work $Name) -ItemType Directory
-    foreach ($file in @('README.md', 'CHANGELOG.txt', 'LICENSE', 'pluginst.inf')) {
+    foreach ($file in @('README.md', 'CHANGELOG.txt', 'LICENSE', 'pluginst.inf', 'mdview.css', 'mdview.user.css')) {
         Copy-Item -LiteralPath (Join-Path $project $file) -Destination $layout.FullName
     }
     foreach ($folder in @('Themes', 'Screenshots')) {
@@ -150,7 +150,7 @@ function New-PluginArchive([string] $Work, [string] $Name, [string[]] $Binaries,
     $zip = [IO.Compression.ZipFile]::OpenRead($archive)
     try {
         $entryNames = @($zip.Entries | ForEach-Object { $_.FullName.Replace('\', '/') })
-        $required = @('LICENSE', 'pluginst.inf', 'Themes/github-light.json', 'Themes/github-dark.json')
+        $required = @('LICENSE', 'pluginst.inf', 'mdview.css', 'mdview.user.css', 'Themes/github-light.json', 'Themes/github-dark.json')
         $required += @($Binaries | ForEach-Object { Split-Path -Leaf $_ })
         foreach ($name in $required) {
             if ($entryNames -notcontains $name) { throw "Package $archive is missing $name." }
@@ -225,7 +225,7 @@ try {
         $publishedVersion = Get-SourceVersion (Join-Path $checkout 'resource.h')
         $sourceFiles = @(
             '.gitignore', 'LICENSE', 'README.md', 'CHANGELOG.txt',
-            'mdview.c', 'mdview.def', 'mdview.sln', 'mdview.vcxproj', 'mdview.vcxproj.filters',
+            'mdview.c', 'mdview.css', 'mdview.user.css', 'mdview.def', 'mdview.sln', 'mdview.vcxproj', 'mdview.vcxproj.filters',
             'mdview_autolink.inc', 'mdview_encoding.inc', 'mdview_highlight.inc', 'mdview_math.inc', 'mdview_theme.inc',
             'resource.h', 'resource.rc', 'pluginst.inf',
             'build_x32.bat', 'build_x64.bat', 'publishme.bat', 'tools/mdview-release.ps1'

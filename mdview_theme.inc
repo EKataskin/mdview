@@ -99,30 +99,13 @@ static ThemeValue theme_token(ThemeValue array, const char* scope) {
     return result;
 }
 
-static int theme_directory(wchar_t path[MAX_PATH]) {
-    wchar_t* sep;
-    DWORD n=GetModuleFileNameW(g_hInstance,path,MAX_PATH);
-    if (!n || n>=MAX_PATH || !(sep=wcsrchr(path,L'\\'))) return 0;
-    return wcscpy_s(sep+1,MAX_PATH-(sep+1-path),L"Themes\\")==0;
-}
-
 static char* theme_read(const wchar_t* name) {
     wchar_t path[MAX_PATH];
-    FILE* fp;
-    long size;
-    char* text=NULL;
     size_t n=wcslen(name);
     if (n<6 || _wcsicmp(name+n-5,L".json")!=0 || wcspbrk(name,L"/\\:*?\"<>|") ||
-        !theme_directory(path) || wcscat_s(path,MAX_PATH,name)!=0) return NULL;
-    fp=_wfopen(path,L"rb");
-    if (!fp) return NULL;
-    if (fseek(fp,0,SEEK_END)==0 && (size=ftell(fp))>0 && size<=256*1024 && fseek(fp,0,SEEK_SET)==0) {
-        text=(char*)malloc(size+1);
-        if (text && fread(text,1,size,fp)==(size_t)size) text[size]=0;
-        else { free(text);text=NULL; }
-    }
-    fclose(fp);
-    return text;
+        !plugin_path(path,L"Themes\\") || wcslen(path)+n>=MAX_PATH) return NULL;
+    wcscat_s(path,MAX_PATH,name);
+    return read_plugin_text(path);
 }
 
 static ThemeValue theme_root(const char* text) {

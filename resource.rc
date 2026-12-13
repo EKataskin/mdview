@@ -1,6 +1,8 @@
 #include <windows.h>
 #include "resource.h"
 
+MDVIEW_CSS RCDATA "mdview.css"
+
 /////////////////////////////////////////////////////////////////////////////
 //
 // Version Information resources

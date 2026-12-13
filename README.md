@@ -153,6 +153,27 @@ Keep the `Themes` folder beside the installed plugin. Palettes use the existing 
 | `headingForeground`, `codeBackground`, `codeForeground`, `border`, `mutedForeground` | Document and code styling |
 | `mermaidBackground`, `mermaidNodeBackground`, `mermaidEdge` | Diagram canvas, nodes and connectors |
 
+## Custom CSS
+
+Open [mdview.user.css](mdview.user.css) beside `mdview.wlx` or `mdview.wlx64`. Uncomment either example or add your own rules. Save the file as UTF-8 and reopen the Markdown document to apply your changes. Both plugin builds use the same stylesheet.
+
+For tighter text in Preview and the rendered half of Split, start with this rule.
+
+```css
+#mdv-ct { line-height: 1.25; }
+```
+
+The default is `1.4` (28 px at 100% zoom). Unitless values scale with the font. To adjust paragraph spacing, code blocks or the source pane separately, use the rules you need below.
+
+```css
+#mdv-ct p { margin: 0.5em 0; }
+#mdv-ct pre, .ln-nums, .ln-code { line-height: 1.3; }
+#mdv-raw-pane { line-height: 1.3; }
+.mdv-raw-line { min-height: 1.3em; }
+```
+
+[mdview.css](mdview.css) contains the full default stylesheet. MDView uses an embedded copy when that file is missing. Personal rules load after the settings and color palettes, and normal CSS specificity applies. Each CSS file can be up to 256 KiB.
+
 ## Keyboard Shortcuts
 
 | Shortcut           | Action                            |
@@ -197,13 +218,15 @@ Use the [Releases page](../../releases) to choose the package for your system.
 
 ## Installation
 
+**Before updating**, back up your edited `mdview.user.css`. The ZIP includes a fresh copy with commented examples. Restore your copy after automatic installation or skip this file during a manual update.
+
 ### Automatic
 
 Open the downloaded `.zip` file inside Total Commander. The included `pluginst.inf` triggers the automatic plugin installer.
 
 ### Manual
 
-1. Extract the plugin binary for your system and the adjacent `Themes` folder to a directory of your choice.
+1. Extract the plugin binary for your system, `mdview.css`, `mdview.user.css` and the `Themes` folder to a directory of your choice.
 2. In Total Commander open **Configuration -> Options -> Plugins -> Lister (WLX) -> Add**.
 3. Select the `.wlx` / `.wlx64` file.
 4. The detect string auto-configures for `.md`, `.markdown`, `.mkd`, and `.mkdn` extensions.
@@ -282,9 +305,11 @@ MDView implements a subset of CommonMark and GitHub Markdown in the built-in par
 
 | File              | Description                                                                                        |
 | ----------------- | -------------------------------------------------------------------------------------------------- |
-| `mdview.c`        | Complete plugin source                                                                             |
+| `mdview.c`        | Main plugin source                                                                                 |
+| `mdview.css`      | Default stylesheet for the document and viewer controls                                            |
+| `mdview.user.css` | Personal CSS overrides with two commented examples                                                 |
 | `mdview.def`      | DLL export definitions                                                                             |
-| `resource.rc`     | Windows version resource embedded into the generated WLX binaries                                  |
+| `resource.rc`     | Windows version information and embedded stylesheet                                               |
 | `resource.h`      | Shared version-number macros used by the resource script                                           |
 | `pluginst.inf`    | Total Commander auto-install manifest                                                              |
 | `test.md`         | Broad Markdown regression and feature sample                                                       |

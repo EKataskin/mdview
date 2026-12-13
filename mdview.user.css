@@ -1,0 +1,18 @@
+/* MDView personal styles
+   Uncomment a rule below or add your own. Save as UTF-8 and reopen the
+   Markdown file to see the changes. Back up this file before upgrading.
+*/
+
+/* Tighter lines in Preview and the rendered half of Split (default 1.4). */
+/*
+#mdv-ct {
+    line-height: 1.25;
+}
+*/
+
+/* Less space between paragraphs in the preview. */
+/*
+#mdv-ct p {
+    margin: 0.5em 0;
+}
+*/
