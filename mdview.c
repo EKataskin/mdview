@@ -136,6 +136,8 @@ static void js_find_apply(MDViewData*, const wchar_t*, int, int);
 #define MDVIEW_ZOOM_MAX 500
 #define MDVIEW_ZOOM_STEP 5
 
+#define MDVIEW_COLLAPSE_HEIGHT 600
+#define MDVIEW_COLLAPSE_THRESHOLD 900
 #define MDVIEW_FIT_DEFAULT 100
 static const int fitPercents[] = { MDVIEW_FIT_DEFAULT, 80, 65, 50 };
 enum { MDVIEW_FIT_COUNT = _countof(fitPercents) };
@@ -153,9 +155,12 @@ typedef struct {
     wchar_t themeFile[2][MAX_PATH];
     int wordWrap;
     int tocVisible;
+    int collapseCode, collapseQuotes;
+    int collapseHeight, collapseThreshold;
 } MDVSettings;
 
-static MDVSettings g_settings = { MDVIEW_ZOOM_DEFAULT, 0, MDVIEW_FIT_DEFAULT, 0, MDVIEW_RAW_FONT_PX, MDVIEW_RAW_FONT_NAME, {{0}}, 0, 0 };
+static MDVSettings g_settings = { MDVIEW_ZOOM_DEFAULT, 0, MDVIEW_FIT_DEFAULT, 0, MDVIEW_RAW_FONT_PX, MDVIEW_RAW_FONT_NAME, {{0}}, 0, 0,
+    1, 0, MDVIEW_COLLAPSE_HEIGHT, MDVIEW_COLLAPSE_THRESHOLD };
 
 static unsigned g_paletteRevision;
 
@@ -207,6 +212,16 @@ static void load_settings(void) {
         }
     }
     g_settings.fitPercent = load_fit_percent();
+    g_settings.collapseCode = GetPrivateProfileIntA("MDView", "CollapseCode", 1, g_iniPath) == 1;
+    g_settings.collapseQuotes = GetPrivateProfileIntA("MDView", "CollapseQuotes", 0, g_iniPath) == 1;
+    int height = GetPrivateProfileIntA("MDView", "CollapseHeight", MDVIEW_COLLAPSE_HEIGHT, g_iniPath);
+    int threshold = GetPrivateProfileIntA("MDView", "CollapseThreshold", MDVIEW_COLLAPSE_THRESHOLD, g_iniPath);
+    if (height <= 0 || threshold <= height) {
+        height = MDVIEW_COLLAPSE_HEIGHT;
+        threshold = MDVIEW_COLLAPSE_THRESHOLD;
+    }
+    g_settings.collapseHeight = height;
+    g_settings.collapseThreshold = threshold;
     g_settings.tocVisible = GetPrivateProfileIntA("MDView", "TocVisible", 0, g_iniPath) == 1;
     g_settings.lineNums = GetPrivateProfileIntA("MDView", "LineNumbers", 0, g_iniPath);
     g_settings.wordWrap = GetPrivateProfileIntA("MDView","WordWrap",0,g_iniPath)!=0;
@@ -3007,6 +3022,8 @@ static void build_css(StrBuf* sb, int zoomPercent) {
               "#mdv-raw-pane{font-family:'%s',Consolas,'Courier New',monospace;font-size:%d%%;}",
               MDVIEW_BASE_FONT_PX*zoomPercent/100,font,rawPercent);
     sb_append(sb,tmp);
+    sprintf_s(tmp,sizeof(tmp),"@media screen{.mdv-collapsible{max-height:%dpx;}}",g_settings.collapseHeight);
+    sb_append(sb,tmp);
     sb_append(sb,"</style><style id=\"mdv-palette\">");
     append_theme_css(sb,0);
     append_theme_css(sb,1);
@@ -3022,6 +3039,9 @@ static void build_js(StrBuf* sb, ViewMode view, int wrap, int zoomPercent, int f
     _snprintf(init,sizeof(init),"<script>var mdvZoom=%d,mdvFitPercent=%d,ln=%d,tt=null,mdvViewMode=%d,mdvWordWrap=%d,zmin=%d,zmax=%d,zdef=%d,zstep=%d,zbase=%d;",
               zoomPercent,fitPercent,g_settings.lineNums,view,wrap,
               MDVIEW_ZOOM_MIN,MDVIEW_ZOOM_MAX,MDVIEW_ZOOM_DEFAULT,MDVIEW_ZOOM_STEP,MDVIEW_BASE_FONT_PX);
+    sb_append(sb, init);
+    sprintf_s(init,sizeof(init),"var mdvCollapseCode=%d,mdvCollapseQuotes=%d,mdvCollapseThreshold=%d;",
+              g_settings.collapseCode,g_settings.collapseQuotes,g_settings.collapseThreshold);
     sb_append(sb, init);
 
     sb_append(sb,
@@ -3110,7 +3130,7 @@ static void build_js(StrBuf* sb, ViewMode view, int wrap, int zoomPercent, int f
     "if(!ct)return 0;"
     "walker=document.createTreeWalker?document.createTreeWalker(ct,4,null,false):mdvTextWalker(ct);"
     "function inPre(node){while(node&&node!==ct){var nm=node.nodeName;if(nm==='PRE'||nm==='CODE'||nm==='TEXTAREA')return true;node=node.parentNode;}return false;}"
-    "function isHidden(node){while(node&&node!==ct){if(node.nodeType===1&&node.currentStyle&&node.currentStyle.display==='none')return true;node=node.parentNode;}return false;}"
+    "function isHidden(node){while(node&&node!==ct){if(node.nodeType===1&&(mdvHasClass(node,'mdv-expand-btn')||(node.currentStyle&&node.currentStyle.display==='none')))return true;node=node.parentNode;}return false;}"
     "while(walker.nextNode()){n=walker.currentNode;if(!n||!n.nodeValue||isHidden(n.parentNode))continue;"
     "if(inPre(n.parentNode)){out.push(n.nodeValue.replace(/\\r|\\n/g,''));pv=n.nodeValue.slice(-1);continue;}"
     "var t=n.nodeValue.replace(/\\u00a0/g,' ').replace(/\\s+/g,' ');"
@@ -3134,7 +3154,6 @@ static void build_js(StrBuf* sb, ViewMode view, int wrap, int zoomPercent, int f
     "if(sel==='.hl')return mdvByClass(root,'hl');"
     "if(sel==='.ln-code')return mdvByClass(root,'ln-code');"
     "if(sel==='pre')return root.getElementsByTagName('pre');"
-    "if(sel==='pre,blockquote'){nodes=mdvToArray(root.getElementsByTagName('pre'));blocks=root.getElementsByTagName('blockquote');for(i=0;i<blocks.length;i++)nodes.push(blocks[i]);return nodes;}"
     "if(sel==='pre code[class]'){nodes=[];blocks=root.getElementsByTagName('pre');for(i=0;i<blocks.length;i++){var codes=blocks[i].getElementsByTagName('code');for(j=0;j<codes.length;j++)if(codes[j].className)nodes.push(codes[j]);}return nodes;}"
     "if(sel==='h1[id],h2[id],h3[id],h4[id],h5[id],h6[id]'){nodes=[];blocks=root.getElementsByTagName('*');for(i=0;i<blocks.length;i++)if(/^H[1-6]$/i.test(blocks[i].tagName)&&blocks[i].getAttribute('id'))nodes.push(blocks[i]);return nodes;}"
     "if(sel==='.mdv-mermaid[data-mdv-mermaid]'){nodes=mdvByClass(root,'mdv-mermaid');out=[];for(i=0;i<nodes.length;i++)if(nodes[i].getAttribute&&nodes[i].getAttribute('data-mdv-mermaid')!==null)out.push(nodes[i]);return out;}"
@@ -3156,7 +3175,7 @@ static void build_js(StrBuf* sb, ViewMode view, int wrap, int zoomPercent, int f
     "function mmBodyFontPx(){var cs=window.getComputedStyle?window.getComputedStyle(document.body,null):null;"
     "var fz=cs&&cs.fontSize?parseFloat(cs.fontSize):parseFloat(document.body.style.fontSize);"
     "if(!(fz>0))fz=16;return fz;}"
-    "function af(){document.body.style.fontSize=(zbase*mdvZoom/100)+'px';if(mdvViewMode!==1)initMermaid();usv();toast('Zoom: '+mdvZoom+'%')}"
+    "function af(){document.body.style.fontSize=(zbase*mdvZoom/100)+'px';if(mdvViewMode!==1)initMermaid();mdvRefreshCollapse();usv();toast('Zoom: '+mdvZoom+'%')}"
 
     "function mdvPalette(css){var el=document.getElementById('mdv-palette');"
     "if(el.styleSheet)el.styleSheet.cssText=css;else el.textContent=css;}"
@@ -3168,7 +3187,7 @@ static void build_js(StrBuf* sb, ViewMode view, int wrap, int zoomPercent, int f
     /* Width is relative to the preview pane, including in Split view. */
     "function mdvApplyFit(){document.getElementById('mdv-ct').style.width=mdvFitPercent+'%'}"
     "function mdvSetFit(percent){mdvFitPercent=percent;mdvApplyFit();"
-    "if(mdvViewMode!==1){syncMermaidTypography();fitImages();}usv();toast('Fit '+percent+'%')}"
+    "if(mdvViewMode!==1){syncMermaidTypography();fitImages();mdvRefreshCollapse();}usv();toast('Fit '+percent+'%')}"
 
     /* Line numbers toggle */
     "function tl(){"
@@ -3196,7 +3215,7 @@ static void build_js(StrBuf* sb, ViewMode view, int wrap, int zoomPercent, int f
     "  if(code2){code2.innerHTML=cd2.innerHTML;}}"
     "  p.className=p.className.replace(/\\bln\\b/g,'').replace(/^\\s+|\\s+$/g,'');p._lnDone=0;"
     "}}"
-    "mdvSetScrollY(y);usv();toast(ln?'Line numbers ON':'Line numbers OFF')}"
+    "mdvRefreshCollapse();mdvSetScrollY(y);usv();toast(ln?'Line numbers ON':'Line numbers OFF')}"
 
     /* The body class is the preference. CSS hides the panel temporarily in Code. */
     "function mdvTocEnabled(){return mdvHasClass(document.body,'mdv-toc-open')}"
@@ -3208,7 +3227,7 @@ static void build_js(StrBuf* sb, ViewMode view, int wrap, int zoomPercent, int f
     "function ttoc(){if(mdvViewMode===1)return;var b=document.body,y=mdvScrollY();"
     "if(mdvTocEnabled())b.className=b.className.replace(/\\bmdv-toc-open\\b/g,'');"
     "else{b.className+=' mdv-toc-open';btoc()}"
-    "syncMermaidTypography();fitImages();mdvSetScrollY(y);up()}"
+    "syncMermaidTypography();fitImages();mdvRefreshCollapse();mdvSetScrollY(y);up()}"
 
     /* Link tooltip preview */
     "function mdvLinkTitleText(a){var href,raw;if(!a)return '';"
@@ -3323,7 +3342,7 @@ static void build_js(StrBuf* sb, ViewMode view, int wrap, int zoomPercent, int f
     "            }\n"
     "            if(n.nodeType!==1)continue;\n"
     "            tag=n.tagName.toUpperCase();\n"
-    "            if(tag==='SCRIPT'||tag==='STYLE'||mdvHasClass(n,'ln-nums')||\n"
+    "            if(tag==='SCRIPT'||tag==='STYLE'||mdvHasClass(n,'mdv-expand-btn')||mdvHasClass(n,'ln-nums')||\n"
     "               (mdvHasClass(n,'mdv-mermaid-src')&&mdvHasClass(parent,'ok')))continue;\n"
     "            block=/^(P|DIV|H[1-6]|BR|HR|IMG|PRE|BLOCKQUOTE|LI|DT|DD|TD|TH|TR|CAPTION|DETAILS|SUMMARY|FIGURE|FIGCAPTION|SECTION|ARTICLE|SVG|TEXT|TSPAN)$/.test(tag);\n"
     "            if(block)flush();\n"
@@ -3415,6 +3434,7 @@ static void build_js(StrBuf* sb, ViewMode view, int wrap, int zoomPercent, int f
     "    if(fi>=0&&fi<fm.length){\n"
     "        var el=fm[fi][0], fb=document.getElementById('mdv-fb');\n"
     "        var off=mdvHasClass(fb,'on')?fb.offsetHeight+10:20;\n"
+    "        if(mdvViewMode!==1)mdvExpandMatch(el);\n"
     "        mdvRevealFind(el,mdvScrollPane(),off,mdvViewMode===1);\n"
     "        if(mdvIsSplit())mdvSyncFindToSource(el,off);\n"
     "    }\n"
@@ -3444,7 +3464,7 @@ static void build_js(StrBuf* sb, ViewMode view, int wrap, int zoomPercent, int f
     "vh=window.innerHeight||(de&&de.clientHeight)||(b&&b.clientHeight)||0,"
     "mh=vh>48?vh-32:vh;"
     "for(var i=0;i<imgs.length;i++){var im=imgs[i];"
-    "if(!im._mdvFitHook){im._mdvFitHook=1;im.onload=function(){fitImages()};}"
+    "if(!im._mdvFitHook){im._mdvFitHook=1;im.onload=function(){fitImages();mdvQueueCollapse()};}"
     "im.style.maxWidth='100%';im.style.maxHeight=mh>0&&!im.getAttribute('width')&&!im.getAttribute('height')?mh+'px':'none';}}"
 
     /* Help */
@@ -3463,7 +3483,7 @@ static void build_js(StrBuf* sb, ViewMode view, int wrap, int zoomPercent, int f
     "c=(b.className||'').replace(/\\b(?:mdv-split|mdv-code)\\b/g,'').replace(/^\\s+|\\s+$/g,'');"
     "b.className=c+(mode===2?' mdv-split':mode===1?' mdv-code':'');"
     "if(old===1&&mdvTocEnabled())btoc();"
-    "if(mode!==1){if(old===1){initMermaid();initCollapse();}syncMermaidTypography();fitImages();}"
+    "if(mode!==1){if(old===1)initMermaid();syncMermaidTypography();fitImages();mdvRefreshCollapse();}"
     "if(mode!==0){r.scrollTop=mdvSourceY;r.scrollLeft=mdvWordWrap?0:mdvSourceX;}"
     "if(mode!==1)mdvSetScrollY(mdvPreviewY);"
     "if(query){if(mode===1||old===1)df(query,flmc,flww);else ufh();}"
@@ -3570,21 +3590,63 @@ static void build_js(StrBuf* sb, ViewMode view, int wrap, int zoomPercent, int f
     "}\n"
 
     /* Expand/collapse for long blocks */
-    "var mdvCollapseReady=false;"
-    "function initCollapse(){if(mdvCollapseReady||mdvViewMode===1)return;mdvCollapseReady=true;"
-    "var blocks=mdvQSA(document,'pre,blockquote');"
-    "for(var i=0;i<blocks.length;i++){"
-    "var b=blocks[i];if(b.id==='mdv-raw-pane')continue;if(b.scrollHeight>420){"
-    "b.className=(b.className?b.className+' ':'')+'mdv-collapsible';"
-    "var fade=document.createElement('div');fade.className='mdv-collapse-fade';b.appendChild(fade);"
-    "var btn=document.createElement('button');btn.className='mdv-expand-btn';"
-    "btn.innerText='\\u25BC Show more';btn.onclick=(function(bl,fd,bt){"
-    "return function(){if(bl.className.indexOf('expanded')>=0){"
-    "bl.className=bl.className.replace(' expanded','');bt.innerText='\\u25BC Show more';fd.style.display=''}"
-    "else{bl.className+=' expanded';bt.innerText='\\u25B2 Show less';fd.style.display='none'}}"
-    "})(b,fade,btn);"
-    "b.parentNode.insertBefore(btn,b.nextSibling);"
-    "}}}"
+    "var mdvCollapseTimer=null;\n"
+    "function mdvSetCollapsed(b,needed){\n"
+    "    var btn=b._mdvButton,closed=needed&&!b._mdvOpen;\n"
+    "    if(!needed&&!btn)return;\n"
+    "    if(needed&&!btn){\n"
+    "        btn=document.createElement('button');\n"
+    "        btn.className='mdv-expand-btn';\n"
+    "        btn.onclick=function(){\n"
+    "            b._mdvOpen=!b._mdvOpen;\n"
+    "            mdvRefreshCollapse();\n"
+    "            if(!b._mdvOpen)mdvRevealFind(btn,mdvScrollPane(),12,false);\n"
+    "        };\n"
+    "        b.parentNode.insertBefore(btn,b.nextSibling);\n"
+    "        b._mdvButton=btn;\n"
+    "    }\n"
+    "    if(closed!==mdvHasClass(b,'mdv-collapsible')){\n"
+    "        b.className=closed?b.className+' mdv-collapsible':b.className.replace(/\\s*\\bmdv-collapsible\\b/g,'');\n"
+    "        b.scrollTop=0;\n"
+    "    }\n"
+    "    if(!needed){\n"
+    "        btn.onclick=null;btn.parentNode.removeChild(btn);b._mdvButton=null;\n"
+    "    }else if(btn._mdvClosed!==closed){\n"
+    "        btn._mdvClosed=closed;\n"
+    "        btn.innerText=closed?'\\u25BC Show more':'\\u25B2 Show less';\n"
+    "        btn.setAttribute('aria-expanded',closed?'false':'true');\n"
+    "    }\n"
+    "}\n"
+    "function mdvRefreshCollapse(){\n"
+    "    if(mdvViewMode===1||(!mdvCollapseCode&&!mdvCollapseQuotes))return;\n"
+    "    var ct=document.getElementById('mdv-ct'),blocks,i,needed=[];\n"
+    "    // Measure code in one pass. Then measure enclosing quotes from the inside out.\n"
+    "    if(mdvCollapseCode){\n"
+    "        blocks=ct.getElementsByTagName('pre');\n"
+    "        for(i=0;i<blocks.length;i++)needed[i]=blocks[i].scrollHeight>mdvCollapseThreshold;\n"
+    "        for(i=0;i<blocks.length;i++)mdvSetCollapsed(blocks[i],needed[i]);\n"
+    "    }\n"
+    "    if(mdvCollapseQuotes){\n"
+    "        blocks=ct.getElementsByTagName('blockquote');\n"
+    "        for(i=blocks.length-1;i>=0;i--)mdvSetCollapsed(blocks[i],blocks[i].scrollHeight>mdvCollapseThreshold);\n"
+    "    }\n"
+    "    up();\n"
+    "}\n"
+    "function mdvQueueCollapse(){\n"
+    "    if(!mdvCollapseCode&&!mdvCollapseQuotes)return;\n"
+    "    if(mdvCollapseTimer)clearTimeout(mdvCollapseTimer);\n"
+    "    mdvCollapseTimer=setTimeout(mdvRefreshCollapse,80);\n"
+    "}\n"
+    "function mdvExpandMatch(el){\n"
+    "    var changed=false;\n"
+    "    for(var b=el.parentNode;b&&b!==document.body;b=b.parentNode){\n"
+    "        if((b.tagName==='PRE'&&mdvCollapseCode)||(b.tagName==='BLOCKQUOTE'&&mdvCollapseQuotes)){\n"
+    "            if(b._mdvButton&&!b._mdvOpen)changed=true;\n"
+    "            b._mdvOpen=true;\n"
+    "        }\n"
+    "    }\n"
+    "    if(changed)mdvRefreshCollapse();\n"
+    "}\n"
 
     /* Keyboard handler (backup - primary interception is via IE subclass) */
     "function mdvSupportsDetails(){var d=document.createElement?document.createElement('details'):null;return !!(d&&typeof d.open!=='undefined')}"
@@ -3594,7 +3656,7 @@ static void build_js(StrBuf* sb, ViewMode view, int wrap, int zoomPercent, int f
     "ds=document.getElementsByTagName('details');"
     "for(i=0;i<ds.length;i++){d=ds[i];ss=d.getElementsByTagName('summary');if(!ss||ss.length===0)continue;s=ss[0];"
     "open=(d.getAttribute&&d.getAttribute('open')!==null)||d.open?1:0;mdvSetDetailsState(d,open);"
-    "s.onclick=(function(det){return function(e){e=e||window.event;if(e.preventDefault)e.preventDefault();else e.returnValue=false;mdvSetDetailsState(det,!(det.getAttribute&&det.getAttribute('open')!==null));return false;};})(d);"
+    "s.onclick=(function(det){return function(e){e=e||window.event;if(e.preventDefault)e.preventDefault();else e.returnValue=false;mdvSetDetailsState(det,!(det.getAttribute&&det.getAttribute('open')!==null));mdvRefreshCollapse();return false;};})(d);"
     "}}"
     );
     sb_append(sb,
@@ -5653,7 +5715,7 @@ static void build_js(StrBuf* sb, ViewMode view, int wrap, int zoomPercent, int f
     "};"
 
     /* The script follows the document content. Do not wait for images to lay out text. */
-    "window.onresize=function(){if(mdvViewMode!==1){syncMermaidTypography();fitImages()}};"
+    "window.onresize=function(){if(mdvViewMode!==1){syncMermaidTypography();fitImages();mdvQueueCollapse()}};"
     "window.onload=function(){up()};"
     "(function(){"
     "var inp=document.getElementById('mdv-fi');if(inp){"
@@ -5672,9 +5734,9 @@ static void build_js(StrBuf* sb, ViewMode view, int wrap, int zoomPercent, int f
     "if(rp){rp.onscroll=up;rp.onmousedown=mdvRenderDragStart;rp.onselectstart=function(){return !mdvRawDragging};rp.oncontextmenu=rp.onmousedown;}"
     "if(rawp){rawp.onmousedown=mdvRawDragStart;rawp.onmousemove=mdvRawDragMove;rawp.onmouseup=mdvRawDragEnd;rawp.onselectstart=function(){return !mdvRenderDragging};rawp.oncontextmenu=mdvRawDragStart;rawp.onscroll=up;}"
     "document.onmouseup=function(e){if(mdvRawDragging)mdvRawDragEnd(e||window.event);else if(mdvRenderDragging)mdvEndPaneDrag();return true};"
-    "if(mdvViewMode!==1){fitImages();initMermaid();}shAll();initCollapse();initDetailsFallback();initLinkTooltips();"
+    "if(mdvViewMode!==1){fitImages();initMermaid();}shAll();initDetailsFallback();initLinkTooltips();"
     "if(mdvViewMode!==1&&mdvTocEnabled())btoc();"
-    "if(ln){ln=0;tl();}"
+    "if(ln){ln=0;tl();}else mdvRefreshCollapse();"
     "usv();"
     "ucc();"
     "up()})();"

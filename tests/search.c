@@ -63,6 +63,44 @@ static int test_search(MDViewData* viewer) {
     return 0;
 }
 
+static int test_collapse(MDViewData* viewer) {
+    IWebBrowser2* b=viewer->pBrowser;
+    char md[10000]="~~~\n";
+    for(int i=0;i<55;i++)strcat(md,"one two three\n");
+    strcat(md,"find_me\n~~~\n\n> ");
+    for(int i=0;i<300;i++)strcat(md,"test quote ");
+    strcat(md,"\n\n~~~\nshort\n~~~\n");
+    for(int k=0;k<4;k++){
+        /* Defaults, fully disabled, quotes only, both. */
+        if(k>0){
+            g_settings.collapseCode=k==3;
+            g_settings.collapseQuotes=k>=2;
+        }
+        if(k>=2){g_settings.collapseThreshold=500;g_settings.collapseHeight=300;}
+        char* html=build_document(md,"test.md",0,VIEW_PREVIEW,0,100,100,0);
+        if(!html)return 1;
+        navigate_to_html(b,html);free(html);
+        EXPECT("var ct=document.getElementById('mdv-ct'),p=ct.getElementsByTagName('pre')[0],q=ct.getElementsByTagName('blockquote')[0]", "p.scrollHeight>900 && q.scrollHeight>900");
+        EXPECT("","!!q._mdvButton===!!mdvCollapseQuotes && !!p._mdvButton===!!mdvCollapseCode");
+        if(k==0){
+            EXPECT("", "p.offsetHeight===600 && !mdvRawPane()._mdvButton");
+            EXPECT("df('Show more',0,0)", "fm.length===0");
+            EXPECT("df('find_me',0,0)", "fm.length===1 && p.offsetHeight>900 && p._mdvOpen");
+            EXPECT("cf();p._mdvButton.click()", "p.offsetHeight===600");
+            EXPECT("mdvZoom=50;af()", "!p._mdvButton && p.offsetHeight<900");
+            EXPECT("zr()", "!!p._mdvButton && p.offsetHeight===600");
+            EXPECT("p._mdvButton.click();mdvZoom=50;af();zr();ttoc();mdvSetFit(65);mdvSetView(2)", "p._mdvOpen && p.offsetHeight>900");
+            EXPECT("mdvSetView(1);mdvSetView(0);mdvRefreshCollapse()", "p._mdvOpen && mdvQSA(ct,'.mdv-expand-btn').length===1");
+        }else if(k==1){
+            EXPECT("", "mdvQSA(ct,'.mdv-expand-btn').length===0");
+        }else{
+            EXPECT("", "q.offsetHeight===300");
+            EXPECT("df('quote',0,1)", "q.offsetHeight>500");
+        }
+    }
+    return 0;
+}
+
 int main(void) {
     if (FAILED(OleInitialize(NULL))) return 1;
     MDViewData viewer={0};
@@ -70,13 +108,13 @@ int main(void) {
     HWND host=CreateWindowW(L"STATIC",L"",WS_POPUP,0,0,960,640,NULL,NULL,NULL,NULL);
     if (!host || FAILED(create_browser(host,&viewer.pBrowser,&viewer.pOleObj,&site))) return 1;
     IWebBrowser2_put_Silent(viewer.pBrowser,VARIANT_TRUE);
-    int rc=test_search(&viewer);
+    int rc=test_search(&viewer) || test_collapse(&viewer);
     IWebBrowser2_Release(viewer.pBrowser);
     IOleObject_Close(viewer.pOleObj,OLECLOSE_NOSAVE);
     IOleObject_Release(viewer.pOleObj);
     CS_Release(&site->clientSite);
     DestroyWindow(host);
     OleUninitialize();
-    if (!rc) puts("PASS search in Preview, Code and Split");
+    if (!rc) puts("PASS search and collapsible blocks in Preview, Code and Split");
     return rc;
 }

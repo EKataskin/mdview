@@ -60,3 +60,11 @@ h1, h2, h3, h4, h5, h6 {
 body.dark #mdv-toc { background-color: #202630; }
 body.dark #mdv-toc .ti:hover { background-color: #334560; }
 */
+
+/* Always show full code blocks and quotes. Uncomment both rules together.
+   To disable the feature in the INI instead, set CollapseCode=0 and
+   CollapseQuotes=0 in [MDView]. */
+/*
+#mdv-ct .mdv-collapsible { max-height: none; overflow: visible; }
+#mdv-ct .mdv-expand-btn { display: none; }
+*/

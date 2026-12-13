@@ -72,7 +72,7 @@ The repository includes a dedicated `ReleaseXP|Win32` Visual Studio configuratio
   - Copy from rendered view -> formatted HTML + plain text
   - Copy from raw view -> original Markdown text
 - **TC copy as text support** - Total Commander "Copy as text" exports only the rendered markdown text, without the viewer status overlays
-- **Expand / collapse** - long code blocks and blockquotes are collapsed by default with a "Show more" button
+- **Expand / collapse** - long code blocks have a Show more button. Quotes stay open by default. Search expands the block containing the active match.
 - **Raw HTML collapsible sections** - block-level `<details>` / `<summary>` sections are preserved, with a viewer fallback for older MSHTML engines that do not implement native HTML5 details controls
 - **Fit to** - choose 100% (default), 80%, 65% or 50% of the preview pane width in the context menu. The document stays centered and the font size stays the same. Each window keeps its setting when you switch files. New windows use your last choice.
 - **Persistent settings** - font size, theme, line numbers, and raw view settings are saved and restored between sessions
@@ -153,6 +153,22 @@ Keep the `Themes` folder beside the installed plugin. Palettes use the existing 
 | `findBackground`, `findForeground`, `findActiveBackground`, `findActiveForeground` | Search matches and the active match |
 | `headingForeground`, `codeBackground`, `codeForeground`, `border`, `mutedForeground` | Document and code styling |
 | `mermaidBackground`, `mermaidNodeBackground`, `mermaidEdge` | Diagram canvas, nodes and connectors |
+
+## Collapsible blocks
+
+The following settings in the plugin INI file control Preview and Split. Reopen the viewer after editing them.
+
+```ini
+[MDView]
+CollapseCode=1
+CollapseQuotes=0
+CollapseHeight=600
+CollapseThreshold=900
+```
+
+With these defaults, code blocks taller than 900 px collapse to 600 px. Set both switches to `0` to disable collapsing completely. Heights are in CSS pixels. If the height is nonpositive or the threshold does not exceed it, both dimensions revert to their defaults.
+
+MDView checks the layout again after resizing, zooming or changing the view, Fit to, line numbers or table of contents. A block opened manually or by search stays open until you collapse it or reload the document. The template in `mdview.user.css` also shows how to display all blocks without buttons.
 
 ## Source font size
 

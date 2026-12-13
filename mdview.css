@@ -304,33 +304,25 @@ body.dark .ln-nums { color: #aaa; border-right-color: #404040; }
     line-height: 1.5;
 }
 
-/* Expand/collapse */
-.mdv-collapsible { max-height: 400px; overflow: hidden; position: relative; }
-.mdv-collapsible.expanded { max-height: none; }
+/* The plugin sets max-height from CollapseHeight for screen display only. */
+@media screen {
+    .mdv-collapsible { overflow-y: hidden; }
+}
 .mdv-expand-btn {
     display: block;
-    text-align: center;
-    padding: 8px;
-    margin-top: 4px;
+    padding: 4px 8px;
+    margin: 0 auto 1em;
     cursor: pointer;
     color: #0366d6;
-    font-size: 13px;
-    font-family: 'Segoe UI',sans-serif;
-    background: linear-gradient(transparent,#f6f8fa 60%);
+    font: 13px 'Segoe UI',sans-serif;
+    background: transparent;
     border: none;
-    position: relative;
 }
-body.dark .mdv-expand-btn { color: #569cd6; background: linear-gradient(transparent,#2d2d2d 60%); }
-.mdv-collapse-fade {
-    position: absolute;
-    bottom: 0;
-    left: 0;
-    right: 0;
-    height: 60px;
-    background: linear-gradient(rgba(246,248,250,0),#f6f8fa);
-    pointer-events: none;
+.mdv-expand-btn:hover { text-decoration: underline; }
+body.dark .mdv-expand-btn { color: #569cd6; }
+@media print {
+    .mdv-expand-btn { display: none; }
 }
-body.dark .mdv-collapse-fade { background: linear-gradient(rgba(45,45,45,0),#2d2d2d); }
 
 /* Syntax highlighting */
 .sh-kw { color: #d73a49; }
