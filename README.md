@@ -63,7 +63,7 @@ The repository includes a dedicated `ReleaseXP|Win32` Visual Studio configuratio
 - **Safe link opening** - linked Markdown files open inside MDView instead of blanking the embedded browser; other links are handed off to Windows
 - **YAML front matter rendering** - top-of-file `--- ... ---` metadata blocks in SKILL-style documents render as highlighted YAML instead of ordinary paragraph text
 - **Compact changelog readability** - consecutive plain-text entries such as `-add:` and `-fix:` retain visible line breaks in rendered documents
-- **Preview, Code, and Split view** - show the rendered document with `Ctrl+1`, its Markdown source with `Ctrl+2`, or both panes with `Ctrl+M`. Search keeps the active result visible in both panes
+- **Preview, Code, and Split view** - show the rendered document with `Ctrl+1`, its Markdown source with `Ctrl+2`, or both panes with `Ctrl+3`. Search keeps the active result visible in both panes
 - **Source word wrap** - toggle with `Ctrl+W` in Code or Split view. The `WordWrap` setting under `[MDView]` remembers the preference. Code view highlights Markdown headings, list and quote markers, inline code, and fenced C/C++, JSON/JSONC, and diff.
 - **Character count with spaces** - both rendered and raw views show a character count aligned to a Word-like convention that excludes line breaks
 - **Split-view positioning** - rendered HTML and raw Markdown panes keep independent scroll positions so manual reading does not jump unexpectedly
@@ -154,6 +154,10 @@ Keep the `Themes` folder beside the installed plugin. Palettes use the existing 
 | `headingForeground`, `codeBackground`, `codeForeground`, `border`, `mutedForeground` | Document and code styling |
 | `mermaidBackground`, `mermaidNodeBackground`, `mermaidEdge` | Diagram canvas, nodes and connectors |
 
+## Source font size
+
+Set `RawFontSizePx=17` in the `[MDView]` section of the plugin INI file to use 17 px at 100% zoom in Code and the source pane of Split. The default is 17 px. Valid values range from 8 to 96 whole pixels. When this key is missing, MDView converts the legacy `RawFontSize` from points to the nearest pixel. Both panes follow the same zoom percentage.
+
 ## Custom CSS
 
 Open [mdview.user.css](mdview.user.css) beside `mdview.wlx` or `mdview.wlx64`. Uncomment an example or add your own rules. Save the file as UTF-8 and reopen the Markdown document to apply your changes. Both plugin builds use the same stylesheet.
@@ -193,6 +197,7 @@ To resize the table of contents, set `#mdv-toc { width: 340px; }` in `mdview.use
 | `Ctrl` `G`         | Go to top                         |
 | `Ctrl` `1`         | Show rendered Preview             |
 | `Ctrl` `2`         | Show Markdown Code                |
+| `Ctrl` `3`         | Show Split view                   |
 | `Ctrl` `W`         | Toggle source word wrap            |
 | `Ctrl` `M`         | Toggle split view                 |
 | `Ctrl` `Y`         | Sync split panes here             |

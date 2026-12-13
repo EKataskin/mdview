@@ -15,7 +15,7 @@
  *   Ctrl+C             Copy text to clipboard (HTML if focus is in rendered view, raw markdown if focus is in text view)
  *   Escape             Close find bar / help, otherwise close viewer
  *   Ctrl+M             Toggle split view (Markdown render + raw text side by side)
- *   Ctrl+1 / Ctrl+2    Preview / Code
+ *   Ctrl+1/2/3         Preview / Code / Split view
  *   Ctrl+W             Toggle source word wrap
  *   Ctrl+Y             Sync split-view panes around the current visible location
  *   F1                 Show keyboard shortcuts help
@@ -51,7 +51,7 @@
     #define MDVIEW_RAW_FONT_NAME_A "Cascadia Mono"
     #define MDVIEW_RAW_FONT_NAME L"Cascadia Mono"
 #endif
-#define MDVIEW_RAW_FONT_PT   11
+#define MDVIEW_RAW_FONT_PX   17
 
 #include <windows.h>
 #include <windowsx.h>
@@ -148,14 +148,14 @@ typedef struct {
     int colorTheme;  /* 0 = Windows, 1 = light, 2 = dark, 3 = Total Commander */
     int fitPercent;  /* Percentage of the preview pane width */
     int lineNums;    /* 0 or 1 */
-    int rawFontSize; /* raw text font size */
+    int rawFontSizePx; /* Source font size at 100% zoom */
     wchar_t rawFontName[64]; /* raw text font name */
     wchar_t themeFile[2][MAX_PATH];
     int wordWrap;
     int tocVisible;
 } MDVSettings;
 
-static MDVSettings g_settings = { MDVIEW_ZOOM_DEFAULT, 0, MDVIEW_FIT_DEFAULT, 0, MDVIEW_RAW_FONT_PT, MDVIEW_RAW_FONT_NAME, {{0}}, 0, 0 };
+static MDVSettings g_settings = { MDVIEW_ZOOM_DEFAULT, 0, MDVIEW_FIT_DEFAULT, 0, MDVIEW_RAW_FONT_PX, MDVIEW_RAW_FONT_NAME, {{0}}, 0, 0 };
 
 static unsigned g_paletteRevision;
 
@@ -176,6 +176,16 @@ static int load_fit_percent(void) {
     for (int i = 0; i < MDVIEW_FIT_COUNT; ++i)
         if (percent == fitPercents[i]) return percent;
     return MDVIEW_FIT_DEFAULT;
+}
+
+static int load_raw_font_px(void) {
+    int px = GetPrivateProfileIntA("MDView", "RawFontSizePx", -1, g_iniPath);
+    if (px == -1) {
+        /* Legacy RawFontSize used whole points. CSS defines 72 pt as 96 px. */
+        int pt = GetPrivateProfileIntA("MDView", "RawFontSize", 0, g_iniPath);
+        if (pt >= 6 && pt <= 72) return MulDiv(pt, 96, 72);
+    }
+    return px >= 8 && px <= 96 ? px : MDVIEW_RAW_FONT_PX;
 }
 
 static void load_settings(void) {
@@ -200,13 +210,10 @@ static void load_settings(void) {
     g_settings.tocVisible = GetPrivateProfileIntA("MDView", "TocVisible", 0, g_iniPath) == 1;
     g_settings.lineNums = GetPrivateProfileIntA("MDView", "LineNumbers", 0, g_iniPath);
     g_settings.wordWrap = GetPrivateProfileIntA("MDView","WordWrap",0,g_iniPath)!=0;
-    g_settings.rawFontSize = GetPrivateProfileIntA("MDView", "RawFontSize", MDVIEW_RAW_FONT_PT, g_iniPath);
+    g_settings.rawFontSizePx = load_raw_font_px();
     char fontNameA[64];
     GetPrivateProfileStringA("MDView", "RawFontName", MDVIEW_RAW_FONT_NAME_A, fontNameA, sizeof(fontNameA), g_iniPath);
     MultiByteToWideChar(CP_ACP, 0, fontNameA, -1, g_settings.rawFontName, 64);
-
-    /* Clamp */
-    if (g_settings.rawFontSize < 6 || g_settings.rawFontSize > 72) g_settings.rawFontSize = MDVIEW_RAW_FONT_PT;
 }
 
 static void save_setting_int(const char* key, int val) {
@@ -788,7 +795,7 @@ static void show_context_menu(MDViewData* d, HWND hwnd, int x, int y) {
     AppendMenuW(hMenu, MF_STRING, IDM_PASTE, L"Paste\tCtrl+V");
     AppendMenuW(hMenu, MF_STRING | (d->viewMode==VIEW_PREVIEW ? MF_CHECKED : 0), IDM_VIEW_PREVIEW, L"Preview\tCtrl+1");
     AppendMenuW(hMenu, MF_STRING | (d->viewMode==VIEW_CODE ? MF_CHECKED : 0), IDM_VIEW_CODE, L"Code\tCtrl+2");
-    AppendMenuW(hMenu, MF_STRING | (d->viewMode==VIEW_SPLIT ? MF_CHECKED : 0), IDM_TOGGLE_SPLIT, L"Split view\tCtrl+M");
+    AppendMenuW(hMenu, MF_STRING | (d->viewMode==VIEW_SPLIT ? MF_CHECKED : 0), IDM_TOGGLE_SPLIT, L"Split view\tCtrl+3");
     AppendMenuW(hMenu, MF_STRING | ((hasState && st.wordWrap) ? MF_CHECKED : 0), IDM_WORD_WRAP, L"Wrap source lines\tCtrl+W");
     if (d->viewMode==VIEW_SPLIT) {
         AppendMenuW(hMenu, MF_STRING, IDM_SYNC_PANES, L"Sync panes here\tCtrl+Y");
@@ -951,6 +958,8 @@ static LRESULT CALLBACK IEServerSubclassProc(HWND hwnd, UINT msg, WPARAM wP, LPA
                 set_view_mode(d,VIEW_PREVIEW); return 0;
             case '2': case VK_NUMPAD2:
                 set_view_mode(d,VIEW_CODE); return 0;
+            case '3': case VK_NUMPAD3:
+                set_view_mode(d,VIEW_SPLIT); return 0;
             case 'W':
                 exec_js(d->pBrowser,L"mdvToggleWrap()"); return 0;
             case 'D':
@@ -2990,12 +2999,13 @@ static void build_css(StrBuf* sb, int zoomPercent) {
     /* Keep settings and palettes independent of editable stylesheets. */
     sb_append(sb,"</style><style>");
     char tmp[512], font[256];
-    int rawHundredths = g_settings.rawFontSize * zoomPercent;
+    /* Scale both panes with body. Legacy MSHTML truncates fractional px sizes. */
+    int rawPercent = MulDiv(g_settings.rawFontSizePx, 100, MDVIEW_BASE_FONT_PX);
     if (!WideCharToMultiByte(CP_UTF8,0,g_settings.rawFontName,-1,font,sizeof(font),NULL,NULL))
         strcpy_s(font,sizeof(font),MDVIEW_RAW_FONT_NAME_A);
     sprintf_s(tmp,sizeof(tmp),"body{font-size:%dpx;}"
-              "#mdv-raw-pane{font-family:'%s',Consolas,'Courier New',monospace;font-size:%d.%02dpt;}",
-              MDVIEW_BASE_FONT_PX*zoomPercent/100,font,rawHundredths/100,rawHundredths%100);
+              "#mdv-raw-pane{font-family:'%s',Consolas,'Courier New',monospace;font-size:%d%%;}",
+              MDVIEW_BASE_FONT_PX*zoomPercent/100,font,rawPercent);
     sb_append(sb,tmp);
     sb_append(sb,"</style><style id=\"mdv-palette\">");
     append_theme_css(sb,0);
@@ -3009,8 +3019,8 @@ static void build_css(StrBuf* sb, int zoomPercent) {
 static void build_js(StrBuf* sb, ViewMode view, int wrap, int zoomPercent, int fitPercent) {
     /* Initial values from settings */
     char init[256];
-    _snprintf(init,sizeof(init),"<script>var mdvZoom=%d,mdvFitPercent=%d,ln=%d,tt=null,mdvViewMode=%d,mdvWordWrap=%d,mdvRawFont=%d,zmin=%d,zmax=%d,zdef=%d,zstep=%d,zbase=%d;",
-              zoomPercent,fitPercent,g_settings.lineNums,view,wrap,g_settings.rawFontSize,
+    _snprintf(init,sizeof(init),"<script>var mdvZoom=%d,mdvFitPercent=%d,ln=%d,tt=null,mdvViewMode=%d,mdvWordWrap=%d,zmin=%d,zmax=%d,zdef=%d,zstep=%d,zbase=%d;",
+              zoomPercent,fitPercent,g_settings.lineNums,view,wrap,
               MDVIEW_ZOOM_MIN,MDVIEW_ZOOM_MAX,MDVIEW_ZOOM_DEFAULT,MDVIEW_ZOOM_STEP,MDVIEW_BASE_FONT_PX);
     sb_append(sb, init);
 
@@ -3146,7 +3156,7 @@ static void build_js(StrBuf* sb, ViewMode view, int wrap, int zoomPercent, int f
     "function mmBodyFontPx(){var cs=window.getComputedStyle?window.getComputedStyle(document.body,null):null;"
     "var fz=cs&&cs.fontSize?parseFloat(cs.fontSize):parseFloat(document.body.style.fontSize);"
     "if(!(fz>0))fz=16;return fz;}"
-    "function af(){document.body.style.fontSize=(zbase*mdvZoom/100)+'px';mdvSourceZoom();if(mdvViewMode!==1)initMermaid();usv();toast('Zoom: '+mdvZoom+'%')}"
+    "function af(){document.body.style.fontSize=(zbase*mdvZoom/100)+'px';if(mdvViewMode!==1)initMermaid();usv();toast('Zoom: '+mdvZoom+'%')}"
 
     "function mdvPalette(css){var el=document.getElementById('mdv-palette');"
     "if(el.styleSheet)el.styleSheet.cssText=css;else el.textContent=css;}"
@@ -3437,7 +3447,6 @@ static void build_js(StrBuf* sb, ViewMode view, int wrap, int zoomPercent, int f
     "function th(){var h=document.getElementById('mdv-help');h.className=h.className==='on'?'':'on'}"
     "function mdvStopBubble(e){e=e||window.event;if(e.stopPropagation)e.stopPropagation();e.cancelBubble=true;return true}"
 
-    "function mdvSourceZoom(){var pane=mdvRawPane();if(pane)pane.style.fontSize=(mdvRawFont*mdvZoom/100)+'pt';}"
     "function mdvApplyWrap(){var b=document.body,c=(b.className||'').replace(/\\bmdv-wrap\\b/g,'');"
     "b.className=c+(mdvWordWrap?' mdv-wrap':'');if(mdvWordWrap)mdvRawPane().scrollLeft=0;}"
     "function mdvToggleWrap(){mdvWordWrap=mdvWordWrap?0:1;mdvApplyWrap();up();toast(mdvWordWrap?'Source word wrap ON':'Source word wrap OFF');}"
@@ -3450,7 +3459,6 @@ static void build_js(StrBuf* sb, ViewMode view, int wrap, int zoomPercent, int f
     "c=(b.className||'').replace(/\\b(?:mdv-split|mdv-code)\\b/g,'').replace(/^\\s+|\\s+$/g,'');"
     "b.className=c+(mode===2?' mdv-split':mode===1?' mdv-code':'');"
     "if(old===1&&mdvTocEnabled())btoc();"
-    "mdvSourceZoom();"
     "if(mode!==1){if(old===1){initMermaid();initCollapse();}syncMermaidTypography();fitImages();}"
     "if(mode!==0){r.scrollTop=mdvSourceY;r.scrollLeft=mdvWordWrap?0:mdvSourceX;}"
     "if(mode!==1)mdvSetScrollY(mdvPreviewY);"
@@ -5630,6 +5638,7 @@ static void build_js(StrBuf* sb, ViewMode view, int wrap, int zoomPercent, int f
     "if(c&&k===76){pd(e);tl();return false}"
     "if(c&&(k===49||k===97)){pd(e);mdvSetView(0);return false}"
     "if(c&&(k===50||k===98)){pd(e);mdvSetView(1);return false}"
+    "if(c&&(k===51||k===99)){pd(e);mdvSetView(2);return false}"
     "if(c&&k===87){pd(e);mdvToggleWrap();return false}"
     "if(c&&k===77){pd(e);mdvSetSplit(!mdvIsSplit());return false}"
     "if(c&&k===89){pd(e);mdvSyncHere();return false}"
@@ -5705,8 +5714,9 @@ static const char* get_ui(void) {
 
     "<div class=\"hrow\"><span>Preview</span><span class=\"hkeys\"><span class=\"kc\">Ctrl</span><span class=\"kc-plus\">+</span><span class=\"kc\">1</span></span></div>"
     "<div class=\"hrow\"><span>Code</span><span class=\"hkeys\"><span class=\"kc\">Ctrl</span><span class=\"kc-plus\">+</span><span class=\"kc\">2</span></span></div>"
+    "<div class=\"hrow\"><span>Split view</span><span class=\"hkeys\"><span class=\"kc\">Ctrl</span><span class=\"kc-plus\">+</span><span class=\"kc\">3</span></span></div>"
     "<div class=\"hrow\"><span>Wrap source lines</span><span class=\"hkeys\"><span class=\"kc\">Ctrl</span><span class=\"kc-plus\">+</span><span class=\"kc\">W</span></span></div>"
-    "<div class=\"hrow\"><span>Split view</span><span class=\"hkeys\"><span class=\"kc\">Ctrl</span><span class=\"kc-plus\">+</span><span class=\"kc\">M</span></span></div>"
+    "<div class=\"hrow\"><span>Toggle split view</span><span class=\"hkeys\"><span class=\"kc\">Ctrl</span><span class=\"kc-plus\">+</span><span class=\"kc\">M</span></span></div>"
     "<div class=\"hrow\"><span>Toggle dark / light</span><span class=\"hkeys\"><span class=\"kc\">Ctrl</span><span class=\"kc-plus\">+</span><span class=\"kc\">D</span></span></div>"
     "<div class=\"hrow\"><span>Line numbers</span><span class=\"hkeys\"><span class=\"kc\">Ctrl</span><span class=\"kc-plus\">+</span><span class=\"kc\">L</span></span></div>"
     "<div class=\"help-sep\"></div>"
@@ -5910,7 +5920,7 @@ static void save_current_settings(IWebBrowser2* pB) {
         save_setting_int("WordWrap",g_settings.wordWrap);
         save_setting_int("ZoomPercent", zoomPercent);
         save_setting_int("LineNumbers", rln);
-        save_setting_int("RawFontSize", g_settings.rawFontSize);
+        save_setting_int("RawFontSizePx", g_settings.rawFontSizePx);
         save_setting_str("RawFontName", g_settings.rawFontName);
     }
 }
