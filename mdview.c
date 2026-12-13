@@ -102,7 +102,6 @@ static void sync_html_point(MDViewData*, int, int);
 
 static const wchar_t CLASS_NAME[] = L"MDViewWLXContainer";
 static HINSTANCE g_hInstance = NULL;
-static int g_classRegistered = 0;
 
 typedef enum { VIEW_PREVIEW, VIEW_CODE, VIEW_SPLIT } ViewMode;
 
@@ -131,16 +130,17 @@ static void js_find_apply(MDViewData*, const wchar_t*, int, int);
 
 /* --- INI Settings Persistence --- */
 
-#define MDVIEW_ZOOM_MIN 9
-#define MDVIEW_ZOOM_DEFAULT 19
-#define MDVIEW_ZOOM_MAX (MDVIEW_ZOOM_DEFAULT * 5)
-#define MDVIEW_ZOOM_STEP 2
+#define MDVIEW_BASE_FONT_PX 20
+#define MDVIEW_ZOOM_MIN 50
+#define MDVIEW_ZOOM_DEFAULT 100
+#define MDVIEW_ZOOM_MAX 500
+#define MDVIEW_ZOOM_STEP 5
 
 static char g_iniPath[MAX_PATH] = { 0 };
 static int g_hasListerHost;
 
 typedef struct {
-    int fontSize;    /* Document font size in pixels */
+    int zoomPercent;
     int colorTheme;  /* 0 = Windows, 1 = light, 2 = dark, 3 = Total Commander */
     int maxWidth;    /* 0 = fit to window */
     int lineNums;    /* 0 or 1 */
@@ -154,9 +154,21 @@ static MDVSettings g_settings = { MDVIEW_ZOOM_DEFAULT, 0, 0, 0, MDVIEW_RAW_FONT_
 
 static unsigned g_paletteRevision;
 
+static int load_zoom_percent(void) {
+    int zoom = GetPrivateProfileIntA("MDView", "ZoomPercent", -1, g_iniPath);
+    if (zoom == -1) {
+        /* Older versions saved the preview font size in whole pixels. */
+        int px = GetPrivateProfileIntA("MDView", "FontSize", MDVIEW_BASE_FONT_PX, g_iniPath);
+        zoom = MulDiv(px, 100, MDVIEW_BASE_FONT_PX);
+    }
+    if (zoom <= MDVIEW_ZOOM_MIN) return MDVIEW_ZOOM_MIN;
+    if (zoom >= MDVIEW_ZOOM_MAX) return MDVIEW_ZOOM_MAX;
+    return (zoom + MDVIEW_ZOOM_STEP / 2) / MDVIEW_ZOOM_STEP * MDVIEW_ZOOM_STEP;
+}
+
 static void load_settings(void) {
     if (!g_iniPath[0]) return;
-    g_settings.fontSize = GetPrivateProfileIntA("MDView", "FontSize", MDVIEW_ZOOM_DEFAULT, g_iniPath);
+    g_settings.zoomPercent = load_zoom_percent();
     g_settings.colorTheme = GetPrivateProfileIntA("MDView", "colorTheme", -1, g_iniPath);
     if (g_settings.colorTheme == -1) {
         int legacy=GetPrivateProfileIntA("MDView","DarkMode",-1,g_iniPath);
@@ -181,8 +193,6 @@ static void load_settings(void) {
     MultiByteToWideChar(CP_ACP, 0, fontNameA, -1, g_settings.rawFontName, 64);
 
     /* Clamp */
-    if (g_settings.fontSize < MDVIEW_ZOOM_MIN) g_settings.fontSize = MDVIEW_ZOOM_MIN;
-    if (g_settings.fontSize > MDVIEW_ZOOM_MAX) g_settings.fontSize = MDVIEW_ZOOM_MAX;
     if (g_settings.rawFontSize < 6 || g_settings.rawFontSize > 72) g_settings.rawFontSize = MDVIEW_RAW_FONT_PT;
 }
 
@@ -627,7 +637,7 @@ static void sync_html_point(MDViewData* d, int x, int y) {
 }
 
 typedef struct {
-    int fontSize;
+    int zoomPercent;
     int maxWidth;
     int lineNums;
     int darkMode;
@@ -648,13 +658,13 @@ static int get_html_state(MDViewData* d, MDViewHtmlState* st) {
         L"(function(){var fb=document.getElementById('mdv-fb'),toc=document.getElementById('mdv-toc'),"
         L"h=document.getElementById('mdv-help'),a=document.activeElement,"
         L"ed=(!!a&&((a.tagName==='INPUT')||(a.tagName==='TEXTAREA')||a.isContentEditable));"
-        L"document.title='MDVSTATE:'+fs+','+mw+','+ln+','+(document.body.className.indexOf('dark')>=0?1:0)+','+"
+        L"document.title='MDVSTATE:'+mdvZoom+','+mw+','+ln+','+(document.body.className.indexOf('dark')>=0?1:0)+','+"
         L"((fb&&fb.className.indexOf('on')>=0)?1:0)+','+((toc&&toc.className.indexOf('on')>=0)?1:0)+','+"
         L"((h&&h.className.indexOf('on')>=0)?1:0)+','+((typeof fm!=='undefined'&&fm&&fm.length)?1:0)+','+(ed?1:0)+','+mdvViewMode+','+mdvWordWrap;})();");
     if (!get_document_title_utf8(d->pBrowser, t, (int)sizeof(t))) return 0;
     if (strncmp(t, "MDVSTATE:", 9) != 0) return 0;
     return sscanf_s(t + 9, "%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d",
-        &st->fontSize, &st->maxWidth, &st->lineNums, &st->darkMode,
+        &st->zoomPercent, &st->maxWidth, &st->lineNums, &st->darkMode,
         &st->findVisible, &st->tocVisible, &st->helpVisible,
         &st->hasMatches, &st->editableActive, &st->viewMode, &st->wordWrap) == 11;
 }
@@ -751,8 +761,7 @@ static void show_context_menu(MDViewData* d, HWND hwnd, int x, int y) {
     AppendMenuW(hMenu, MF_STRING, IDM_ZOOM_OUT,   L"Zoom out\tCtrl+-");
     {
         wchar_t zoomLabel[96];
-        int zoomPct = 100;
-        if (hasState && st.fontSize > 0) zoomPct = (st.fontSize * 100 + MDVIEW_ZOOM_DEFAULT / 2) / MDVIEW_ZOOM_DEFAULT;
+        int zoomPct = hasState ? st.zoomPercent : g_settings.zoomPercent;
         _snwprintf_s(zoomLabel, _countof(zoomLabel), _TRUNCATE, L"Reset zoom\tCtrl+0 (%d%%)", zoomPct);
         AppendMenuW(hMenu, MF_STRING, IDM_ZOOM_RESET, zoomLabel);
     }
@@ -2891,14 +2900,18 @@ static void apply_theme_command(MDViewData* d, int cmd, const ThemeChoice* theme
 
 /* --- CSS --- */
 
-static void build_css(StrBuf* sb) {
+static void build_css(StrBuf* sb, int zoomPercent) {
     sb_append(sb,
     "*{box-sizing:border-box}"
     "html{background:#fff;height:100%;width:100%}html.mdv-dark{background:#1e1e1e}");
 
     /* Body - full viewport background */
     sb_append(sb, "body{font-family:'Segoe UI',Tahoma,Geneva,Verdana,sans-serif;");
-    { char tmp[64]; _snprintf(tmp, sizeof(tmp), "font-size:%dpx;", g_settings.fontSize); sb_append(sb, tmp); }
+    {
+        char tmp[64];
+        _snprintf(tmp, sizeof(tmp), "font-size:%dpx;", MDVIEW_BASE_FONT_PX * zoomPercent / 100);
+        sb_append(sb, tmp);
+    }
     sb_append(sb, "line-height:1.7;color:#24292e;background:#fff;margin:0;padding:0;"
     "transition:background .2s,color .2s}");
     sb_append(sb, "body.dark{color:#d4d4d4;background:#1e1e1e}");
@@ -3223,12 +3236,12 @@ static void build_css(StrBuf* sb) {
 
 /* --- JavaScript --- */
 
-static void build_js(StrBuf* sb, ViewMode view, int wrap) {
+static void build_js(StrBuf* sb, ViewMode view, int wrap, int zoomPercent) {
     /* Initial values from settings */
     char init[256];
-    _snprintf(init,sizeof(init),"<script>var fs=%d,mw=%d,ln=%d,tt=null,mdvInitialView=%d,mdvWordWrap=%d,mdvRawFont=%d,zmin=%d,zmax=%d,zdef=%d,zstep=%d;",
-              g_settings.fontSize,g_settings.maxWidth,g_settings.lineNums,view,wrap,g_settings.rawFontSize,
-              MDVIEW_ZOOM_MIN,MDVIEW_ZOOM_MAX,MDVIEW_ZOOM_DEFAULT,MDVIEW_ZOOM_STEP);
+    _snprintf(init,sizeof(init),"<script>var mdvZoom=%d,mw=%d,ln=%d,tt=null,mdvInitialView=%d,mdvWordWrap=%d,mdvRawFont=%d,zmin=%d,zmax=%d,zdef=%d,zstep=%d,zbase=%d;",
+              zoomPercent,g_settings.maxWidth,g_settings.lineNums,view,wrap,g_settings.rawFontSize,
+              MDVIEW_ZOOM_MIN,MDVIEW_ZOOM_MAX,MDVIEW_ZOOM_DEFAULT,MDVIEW_ZOOM_STEP,MDVIEW_BASE_FONT_PX);
     sb_append(sb, init);
 
     sb_append(sb,
@@ -3310,7 +3323,7 @@ static void build_js(StrBuf* sb, ViewMode view, int wrap) {
     "function mdvSyncPoint(x,y){if(!mdvIsSplit())return;var r=mdvRawPane(),rr;if(r&&mdvIsSplit()){rr=r.getBoundingClientRect();if(x>=rr.left&&x<=rr.right&&y>=rr.top&&y<=rr.bottom){mdvRawActive=1;mdvLastX=x;mdvLastY=y;mdvSyncRawPoint(y-rr.top);return;}mdvRawActive=0;}mdvLastX=x;mdvLastY=y;mdvSyncRenderPoint(x,y)}"
     "function mdvSyncHere(){if(!mdvIsSplit())return;var r=mdvRawPane(),rr,y=mdvLastY;if(mdvRawActive){rr=r?r.getBoundingClientRect():null;mdvSyncRawPoint(rr?Math.max(0,y-rr.top):8);return;}mdvSyncRenderPoint(mdvLastX||24,mdvLastY||8)}"
     "function usv(){var s=document.getElementById('mdv-status');if(!s)return;"
-    "s.innerText='Zoom '+Math.round((fs*100)/zdef)+'%'+(ln?' | Line #':'');}"
+    "s.innerText='Zoom '+mdvZoom+'%'+(ln?' | Line #':'');}"
 
     /* Char count */
     "function rcc(){var ct=document.getElementById('mdv-ct'),out=[],walker,n,pv;"
@@ -3329,9 +3342,9 @@ static void build_js(StrBuf* sb, ViewMode view, int wrap) {
     "function ucc(){var el=document.getElementById('mdv-char'),rw=document.getElementById('mdv-raw-char');if(el)el.innerText='MD chars: '+rcc();if(rw)rw.innerText='RAW chars: '+rawcc();}"
 
     /* Zoom */
-    "function zi(){fs=Math.min(fs+zstep,zmax);af()}"
-    "function zo(){fs=Math.max(fs-zstep,zmin);af()}"
-    "function zr(){fs=zdef;af()}"
+    "function zi(){mdvZoom=Math.min(mdvZoom+zstep,zmax);af()}"
+    "function zo(){mdvZoom=Math.max(mdvZoom-zstep,zmin);af()}"
+    "function zr(){mdvZoom=zdef;af()}"
     "function mdvToArray(nl){var a=[],i;if(!nl)return a;for(i=0;i<nl.length;i++)a.push(nl[i]);return a}"
     "function mdvHasClass(el,cls){var cn;if(!el||!cls)return false;cn=' '+(el.className||'')+' ';return cn.indexOf(' '+cls+' ')>=0}"
     "function mdvByClass(root,cls,tag){var out=[],els,i;root=root||document;els=root.getElementsByTagName(tag||'*');"
@@ -3364,7 +3377,7 @@ static void build_js(StrBuf* sb, ViewMode view, int wrap) {
     "function mmBodyFontPx(){var cs=window.getComputedStyle?window.getComputedStyle(document.body,null):null;"
     "var fz=cs&&cs.fontSize?parseFloat(cs.fontSize):parseFloat(document.body.style.fontSize);"
     "if(!(fz>0))fz=16;return fz;}"
-    "function af(){document.body.style.fontSize=fs+'px';mdvSourceZoom();if(mdvViewMode!==1)initMermaid();usv();toast('Zoom: '+Math.round(100*fs/zdef)+'%')}"
+    "function af(){document.body.style.fontSize=(zbase*mdvZoom/100)+'px';mdvSourceZoom();if(mdvViewMode!==1)initMermaid();usv();toast('Zoom: '+mdvZoom+'%')}"
 
     "function mdvPalette(css){var el=document.getElementById('mdv-palette');"
     "if(el.styleSheet)el.styleSheet.cssText=css;else el.textContent=css;}"
@@ -3660,7 +3673,7 @@ static void build_js(StrBuf* sb, ViewMode view, int wrap) {
     "function th(){var h=document.getElementById('mdv-help');h.className=h.className==='on'?'':'on'}"
     "function mdvStopBubble(e){e=e||window.event;if(e.stopPropagation)e.stopPropagation();e.cancelBubble=true;return true}"
 
-    "function mdvSourceZoom(){var pane=mdvRawPane();if(pane)pane.style.fontSize=(mdvRawFont*fs/zdef)+'pt';}"
+    "function mdvSourceZoom(){var pane=mdvRawPane();if(pane)pane.style.fontSize=(mdvRawFont*mdvZoom/100)+'pt';}"
     "function mdvApplyWrap(){var b=document.body,c=(b.className||'').replace(/\\bmdv-wrap\\b/g,'');"
     "b.className=c+(mdvWordWrap?' mdv-wrap':'');if(mdvWordWrap)mdvRawPane().scrollLeft=0;}"
     "function mdvToggleWrap(){mdvWordWrap=mdvWordWrap?0:1;mdvApplyWrap();up();toast(mdvWordWrap?'Source word wrap ON':'Source word wrap OFF');}"
@@ -6110,7 +6123,7 @@ static BOOL CALLBACK FindIEServerProc(HWND hwnd, LPARAM lParam) {
 static void save_current_settings(IWebBrowser2* pB) {
     if (!pB || !g_iniPath[0]) return;
     /* Read values from JS globals via execScript + document.title hack */
-    exec_js(pB, L"document.title=''+fs+','+mw+','+ln+','+mdvWordWrap");
+    exec_js(pB, L"document.title=''+mdvZoom+','+mw+','+ln+','+mdvWordWrap");
     /* Now read the title back */
     IDispatch* pDisp = NULL;
     IWebBrowser2_get_Document(pB, &pDisp);
@@ -6126,11 +6139,11 @@ static void save_current_settings(IWebBrowser2* pB) {
         char title[128];
         WideCharToMultiByte(CP_UTF8, 0, bTitle, -1, title, sizeof(title), NULL, NULL);
         SysFreeString(bTitle);
-        int rfs,rmw,rln,wrap;
-        if (sscanf_s(title,"%d,%d,%d,%d",&rfs,&rmw,&rln,&wrap)!=4) return;
+        int zoomPercent,rmw,rln,wrap;
+        if (sscanf_s(title,"%d,%d,%d,%d",&zoomPercent,&rmw,&rln,&wrap)!=4) return;
         g_settings.wordWrap=wrap!=0;
         save_setting_int("WordWrap",g_settings.wordWrap);
-        save_setting_int("FontSize", rfs);
+        save_setting_int("ZoomPercent", zoomPercent);
         save_setting_int("MaxWidth", rmw);
         save_setting_int("LineNumbers", rln);
         save_setting_int("RawFontSize", g_settings.rawFontSize);
@@ -6177,11 +6190,16 @@ static int load_file_into_existing_view(MDViewData* d, const char* fileUtf8) {
     }
 
     dark = resolve_color_theme(d->listerFlags);
-    build_css(&cssBuf);
     MDViewHtmlState state;
     int wrap=g_settings.wordWrap;
-    if (get_html_state(d,&state)) { d->viewMode=(ViewMode)state.viewMode; wrap=state.wordWrap; }
-    build_js(&jsBuf,d->viewMode,wrap);
+    int zoomPercent=g_settings.zoomPercent;
+    if (get_html_state(d,&state)) {
+        d->viewMode=(ViewMode)state.viewMode;
+        wrap=state.wordWrap;
+        zoomPercent=state.zoomPercent;
+    }
+    build_css(&cssBuf,zoomPercent);
+    build_js(&jsBuf,d->viewMode,wrap,zoomPercent);
     ui = get_ui();
 
     fl = strlen(body) + strlen(rawHtml) + cssBuf.len + jsBuf.len + strlen(ui) + 1536;
@@ -6287,17 +6305,36 @@ static void ensure_ie11_emulation(void) {
     }
 }
 
+/* A DLL's window class can survive FreeLibrary. After an in-place update
+   the old class may still point at the previous build's window procedure. */
+static BOOL ensure_container_class(void) {
+    WNDCLASSEXW existing = { sizeof(existing) };
+    WNDCLASSEXW wc = { sizeof(wc) };
+    if (GetClassInfoExW(g_hInstance, CLASS_NAME, &existing)) {
+        if (existing.lpfnWndProc == ContainerWndProc) return TRUE;
+        if (!UnregisterClassW(CLASS_NAME, g_hInstance)) return FALSE;
+    }
+    wc.lpfnWndProc = ContainerWndProc;
+    wc.hInstance = g_hInstance;
+    wc.lpszClassName = CLASS_NAME;
+    if (RegisterClassExW(&wc)) return TRUE;
+    /* Another Lister window may have registered the class concurrently. */
+    return GetLastError() == ERROR_CLASS_ALREADY_EXISTS &&
+           GetClassInfoExW(g_hInstance, CLASS_NAME, &existing) &&
+           existing.lpfnWndProc == ContainerWndProc;
+}
+
 /* --- TC Lister Plugin Exports --- */
+
+__declspec(dllexport) void __stdcall ListCloseWindow(HWND w) {
+    DestroyWindow(w);
+    /* Windows keeps the class registered while other viewers still use it. */
+    UnregisterClassW(CLASS_NAME, g_hInstance);
+}
 
 __declspec(dllexport) HWND __stdcall ListLoad(HWND pw, char* file, int flags) {
     ensure_ie11_emulation();
     load_settings();
-
-    if(!g_classRegistered){
-        WNDCLASSEXW wc={0}; wc.cbSize=sizeof(wc); wc.lpfnWndProc=ContainerWndProc;
-        wc.hInstance=g_hInstance; wc.lpszClassName=CLASS_NAME;
-        RegisterClassExW(&wc); g_classRegistered=1;
-    }
 
     char* md=read_file_utf8(file); if(!md)return NULL;
     char* body=md_to_html(md, file);
@@ -6317,8 +6354,8 @@ __declspec(dllexport) HWND __stdcall ListLoad(HWND pw, char* file, int flags) {
     int dark = resolve_color_theme(flags);
 
     /* Build CSS and JS dynamically with current settings */
-    StrBuf cssBuf; sb_init(&cssBuf); build_css(&cssBuf);
-    StrBuf jsBuf;  sb_init(&jsBuf);  build_js(&jsBuf,VIEW_PREVIEW,g_settings.wordWrap);
+    StrBuf cssBuf; sb_init(&cssBuf); build_css(&cssBuf,g_settings.zoomPercent);
+    StrBuf jsBuf;  sb_init(&jsBuf);  build_js(&jsBuf,VIEW_PREVIEW,g_settings.wordWrap,g_settings.zoomPercent);
     const char* ui = get_ui();
 
     size_t fl=strlen(body)+strlen(rawHtml)+cssBuf.len+jsBuf.len+strlen(ui)+1536;
@@ -6340,16 +6377,20 @@ __declspec(dllexport) HWND __stdcall ListLoad(HWND pw, char* file, int flags) {
     free(body); free(rawHtml); free(cssBuf.data); free(jsBuf.data);
 
     RECT rc; GetClientRect(pw,&rc);
+    if (!ensure_container_class()) { free(full); free(md); return NULL; }
     HWND hwnd=CreateWindowExW(0,CLASS_NAME,L"MDView",
         WS_CHILD|WS_VISIBLE|WS_CLIPCHILDREN,0,0,rc.right,rc.bottom,pw,NULL,g_hInstance,NULL);
-    if(!hwnd){free(full); free(md); return NULL;}
+    if(!hwnd){
+        UnregisterClassW(CLASS_NAME, g_hInstance);
+        free(full); free(md); return NULL;
+    }
 
     OleInitialize(NULL);
     MDViewData* data=(MDViewData*)calloc(1,sizeof(MDViewData));
     if (!data) {
         free(full);
         free(md);
-        DestroyWindow(hwnd);
+        ListCloseWindow(hwnd);
         return NULL;
     }
     data->hwndContainer = hwnd;
@@ -6364,11 +6405,8 @@ __declspec(dllexport) HWND __stdcall ListLoad(HWND pw, char* file, int flags) {
     SiteImpl* site=NULL;
     HRESULT hr=create_browser(hwnd,&data->pBrowser,&data->pOleObj,&site);
     if(FAILED(hr)){
-        if (data->mdUtf8) free(data->mdUtf8);
-        if (data->currentFile) free(data->currentFile);
-        free(data);
         free(full);
-        DestroyWindow(hwnd);
+        ListCloseWindow(hwnd); /* WM_DESTROY owns data once GWLP_USERDATA is set. */
         return NULL;
     }
 
@@ -6413,8 +6451,6 @@ __declspec(dllexport) HWND __stdcall ListLoadW(HWND pw, WCHAR* file, int flags) 
     free(u);
     return r;
 }
-
-__declspec(dllexport) void __stdcall ListCloseWindow(HWND w) { DestroyWindow(w); }
 
 __declspec(dllexport) int __stdcall ListLoadNext(HWND pw, HWND lw, char* file, int flags) {
     MDViewData* d = (MDViewData*)mdview_get_window_ptr(lw, GWLP_USERDATA);

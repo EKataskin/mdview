@@ -53,7 +53,7 @@ The repository includes a dedicated `ReleaseXP|Win32` Visual Studio configuratio
 - **Emoji shortcode support** - a curated set of common shortcodes such as `:smile:`, `:heart:`, `:+1:`, `:rocket:`, `:warning:`, `:white_check_mark:`, and similar everyday aliases
 - **Color themes** - follow Windows or Total Commander, force light or dark, and choose separate light and dark palettes
 - **Selectable math** - renders common TeX expressions in inline and display math
-- **Adjustable layout** - zoom up to 500% with keyboard shortcuts or `Ctrl+MouseWheel`. Split view scales the preview and source together
+- **Adjustable layout** - zoom from 50% to 500% in steps of 5 percentage points with `Ctrl+MouseWheel`, keyboard shortcuts, or the context menu. `Ctrl+0` resets zoom to 100%. Split view scales the preview and source together
 - **Line numbers** - toggle on code blocks with `Ctrl+L`
 - **Table of Contents** - auto-generated sidebar from headings
 - **Find in page** - compact advanced search with match highlighting, whole-word, case-sensitive, live search, and optional explicit start-search mode
