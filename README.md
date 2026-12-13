@@ -55,7 +55,7 @@ The repository includes a dedicated `ReleaseXP|Win32` Visual Studio configuratio
 - **Selectable math** - renders common TeX expressions in inline and display math
 - **Adjustable layout** - zoom from 50% to 500% in steps of 5 percentage points with `Ctrl+MouseWheel`, keyboard shortcuts, or the context menu. `Ctrl+0` resets zoom to 100%. Split view scales the preview and source together
 - **Line numbers** - toggle on code blocks with `Ctrl+L`
-- **Table of Contents** - auto-generated sidebar from headings
+- **Table of Contents** - press `Ctrl+T` in Preview or Split to toggle the heading list. MDView saves your choice immediately in `[MDView]` as `TocVisible=1` or `0` (default). Code view temporarily hides the sidebar.
 - **Find in page** - compact advanced search with match highlighting, whole-word, case-sensitive, live search, and optional explicit start-search mode
 - **Tooltip on links** - hovering a link shows the resolved target URL
 - **Relative link and image handling** - local Markdown links, Markdown images, and HTML `<img src>` paths resolve against the current document. HTML images retain their declared dimensions and paragraph alignment.
@@ -173,6 +173,8 @@ The default is `1.4` (28 px at 100% zoom). Unitless values scale with the font. 
 .mdv-raw-line { min-height: 1.3em; }
 ```
 
+To resize the table of contents, set `#mdv-toc { width: 340px; }` in `mdview.user.css`. The default width is 280 px, capped at half the window. The preview uses the remaining space. The template also includes examples for spacing, indentation and colors.
+
 [mdview.css](mdview.css) contains the full default stylesheet. MDView uses an embedded copy when that file is missing. Personal rules load after the settings and color palettes, and normal CSS specificity applies. Each CSS file can be up to 256 KiB.
 
 ## Keyboard Shortcuts
@@ -199,7 +201,7 @@ The default is `1.4` (28 px at 100% zoom). Unitless values scale with the font. 
 | `F3`               | Find next                         |
 | `Shift` `F3`       | Find previous                     |
 | `F7`               | Open find, or find next when the bar already has a query |
-| `Esc`              | Close find bar, TOC, or help; otherwise close viewer |
+| `Esc`              | Close search or help. Otherwise close the viewer, even with the table of contents open. |
 | `F1`               | Show shortcut reference           |
 
 Press `F1` inside the viewer for an on-screen reference.
@@ -219,7 +221,7 @@ Use the [Releases page](../../releases) to choose the package for your system.
 
 ## Installation
 
-**Before updating**, back up your edited `mdview.user.css`. The ZIP includes a fresh copy with commented examples. Restore your copy after automatic installation or skip this file during a manual update.
+**Before updating**, back up your edited `mdview.user.css`. Update `mdview.css` together with the plugin so the sidebar layout matches the new version. The ZIP includes a fresh copy with commented examples. Restore your copy after automatic installation or skip this file during a manual update.
 
 ### Automatic
 

@@ -31,3 +31,32 @@ h1, h2, h3, h4, h5, h6 {
     margin-bottom: 0.6em;
 }
 */
+
+/* Table of contents width (default 280px, limited to half the window).
+   The document automatically fills the space left beside the panel. */
+/*
+#mdv-toc {
+    width: 340px;
+}
+*/
+
+/* Compact table of contents with a smaller title and tighter rows. */
+/*
+#mdv-toc-t { font-size: 1em; }
+#mdv-toc .ti {
+    padding-top: 2px;
+    padding-bottom: 2px;
+    line-height: 1.2;
+}
+#mdv-toc .t1 { font-weight: 700; }
+#mdv-toc .t2 { padding-left: 24px; }
+#mdv-toc .t3 { padding-left: 32px; }
+*/
+
+/* Table of contents colors for light and dark themes. */
+/*
+#mdv-toc { background-color: #f4f7fb; }
+#mdv-toc .ti:hover { background-color: #ddeaff; }
+body.dark #mdv-toc { background-color: #202630; }
+body.dark #mdv-toc .ti:hover { background-color: #334560; }
+*/

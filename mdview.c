@@ -13,7 +13,7 @@
  *   Ctrl+G             Go to top
  *   Ctrl+A             Select all text in the active view
  *   Ctrl+C             Copy text to clipboard (HTML if focus is in rendered view, raw markdown if focus is in text view)
- *   Escape             Close find bar / TOC / help
+ *   Escape             Close find bar / help, otherwise close viewer
  *   Ctrl+M             Toggle split view (Markdown render + raw text side by side)
  *   Ctrl+1 / Ctrl+2    Preview / Code
  *   Ctrl+W             Toggle source word wrap
@@ -152,9 +152,10 @@ typedef struct {
     wchar_t rawFontName[64]; /* raw text font name */
     wchar_t themeFile[2][MAX_PATH];
     int wordWrap;
+    int tocVisible;
 } MDVSettings;
 
-static MDVSettings g_settings = { MDVIEW_ZOOM_DEFAULT, 0, MDVIEW_FIT_DEFAULT, 0, MDVIEW_RAW_FONT_PT, MDVIEW_RAW_FONT_NAME, {{0}}, 0 };
+static MDVSettings g_settings = { MDVIEW_ZOOM_DEFAULT, 0, MDVIEW_FIT_DEFAULT, 0, MDVIEW_RAW_FONT_PT, MDVIEW_RAW_FONT_NAME, {{0}}, 0, 0 };
 
 static unsigned g_paletteRevision;
 
@@ -196,6 +197,7 @@ static void load_settings(void) {
         }
     }
     g_settings.fitPercent = load_fit_percent();
+    g_settings.tocVisible = GetPrivateProfileIntA("MDView", "TocVisible", 0, g_iniPath) == 1;
     g_settings.lineNums = GetPrivateProfileIntA("MDView", "LineNumbers", 0, g_iniPath);
     g_settings.wordWrap = GetPrivateProfileIntA("MDView","WordWrap",0,g_iniPath)!=0;
     g_settings.rawFontSize = GetPrivateProfileIntA("MDView", "RawFontSize", MDVIEW_RAW_FONT_PT, g_iniPath);
@@ -593,13 +595,25 @@ static int is_markdown_file_path(const char* path) {
            _stricmp(dot, ".mkdn") == 0;
 }
 
-static void handle_pending_link_command(MDViewData* d) {
+/* Only explicit toggles change the default. Code view and window destruction
+   must not clear the preference or overwrite a newer choice in another viewer. */
+static void save_toc_choice(int enabled) {
+    g_settings.tocVisible = enabled;
+    save_setting_int("TocVisible", enabled);
+}
+
+static void handle_pending_command(MDViewData* d) {
     char title[4096];
     char* decoded = NULL;
     char* localPath = NULL;
 
     if (!d || !d->pBrowser) return;
     if (!get_document_title_utf8(d->pBrowser, title, (int)sizeof(title))) return;
+    /* Fallback for Ctrl+T handled by the page instead of the native key handler. */
+    if (!strcmp(title,"MDVTOC:0") || !strcmp(title,"MDVTOC:1")) {
+        save_toc_choice(title[7] == '1');
+        goto clear;
+    }
     if (strncmp(title, "MDVLINK:", 8) != 0) return;
 
     decoded = url_percent_decode_dup(title + 8,strlen(title + 8));
@@ -666,11 +680,11 @@ static int get_html_state(MDViewData* d, MDViewHtmlState* st) {
     if (!d || !d->pBrowser || !st) return 0;
     ZeroMemory(st, sizeof(*st));
     exec_js(d->pBrowser,
-        L"(function(){var fb=document.getElementById('mdv-fb'),toc=document.getElementById('mdv-toc'),"
+        L"(function(){var fb=document.getElementById('mdv-fb'),"
         L"h=document.getElementById('mdv-help'),a=document.activeElement,"
         L"ed=(!!a&&((a.tagName==='INPUT')||(a.tagName==='TEXTAREA')||a.isContentEditable));"
         L"document.title='MDVSTATE:'+mdvZoom+','+mdvFitPercent+','+ln+','+(document.body.className.indexOf('dark')>=0?1:0)+','+"
-        L"((fb&&fb.className.indexOf('on')>=0)?1:0)+','+((toc&&toc.className.indexOf('on')>=0)?1:0)+','+"
+        L"((fb&&fb.className.indexOf('on')>=0)?1:0)+','+(mdvTocEnabled()?1:0)+','+"
         L"((h&&h.className.indexOf('on')>=0)?1:0)+','+((typeof fm!=='undefined'&&fm&&fm.length)?1:0)+','+(ed?1:0)+','+mdvViewMode+','+mdvWordWrap;})();");
     if (!get_document_title_utf8(d->pBrowser, t, (int)sizeof(t))) return 0;
     if (strncmp(t, "MDVSTATE:", 9) != 0) return 0;
@@ -680,13 +694,12 @@ static int get_html_state(MDViewData* d, MDViewHtmlState* st) {
         &st->hasMatches, &st->editableActive, &st->viewMode, &st->wordWrap) == 11;
 }
 
-static void close_html_overlays(MDViewData* d) {
-    if (!d || !d->pBrowser) return;
-    exec_js(d->pBrowser,
-        L"(function(){var toc=document.getElementById('mdv-toc'),h=document.getElementById('mdv-help');"
-        L"if(typeof hf==='function')hf();"
-        L"else{var fb=document.getElementById('mdv-fb');if(fb)fb.className='';if(typeof cf==='function')cf();}"
-        L"if(toc)toc.className='';if(document.body)document.body.style.marginRight='0';if(h)h.className='';})();");
+static void toggle_toc(MDViewData* d) {
+    MDViewHtmlState st;
+    if (!d || d->viewMode == VIEW_CODE) return;
+    exec_js(d->pBrowser, L"ttoc()");
+    if (get_html_state(d, &st) && st.viewMode != VIEW_CODE)
+        save_toc_choice(st.tocVisible);
 }
 
 static HWND get_root_parent(HWND hwnd) {
@@ -793,7 +806,9 @@ static void show_context_menu(MDViewData* d, HWND hwnd, int x, int y) {
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
 
     AppendMenuW(hMenu, MF_STRING | ((hasState && st.darkMode) ? MF_CHECKED : 0), IDM_TOGGLE_DARK,     L"Toggle dark mode\tCtrl+D");
-    AppendMenuW(hMenu, MF_STRING | ((hasState && st.tocVisible) ? MF_CHECKED : 0), IDM_TOGGLE_TOC,      L"Toggle table of contents\tCtrl+T");
+    AppendMenuW(hMenu, MF_STRING | (d->viewMode == VIEW_CODE ? MF_GRAYED : 0) |
+                ((hasState && st.tocVisible && st.viewMode != VIEW_CODE) ? MF_CHECKED : 0),
+                IDM_TOGGLE_TOC, L"Toggle table of contents\tCtrl+T");
     AppendMenuW(hMenu, MF_STRING, IDM_SEARCH,          L"Search\tCtrl+F / F7");
     if (hasState && st.findVisible) {
         AppendMenuW(hMenu, MF_STRING, IDM_CLOSE_SEARCH, L"Close search bar\tEsc");
@@ -866,7 +881,7 @@ static void show_context_menu(MDViewData* d, HWND hwnd, int x, int y) {
         toggle_color_theme(d);
         break;
     case IDM_TOGGLE_TOC:
-        exec_js(d->pBrowser, L"ttoc()");
+        toggle_toc(d);
         break;
     case IDM_SEARCH:
         exec_js(d->pBrowser, L"sf()");
@@ -891,8 +906,7 @@ static void show_context_menu(MDViewData* d, HWND hwnd, int x, int y) {
     }
 }
 
-/* Subclass proc for the IE Server window - only intercepts our Ctrl+ hotkeys,
-   everything else (PgUp, PgDn, arrows, Escape, etc.) passes through untouched */
+/* Route viewer shortcuts and Lister navigation before MSHTML handles them. */
 static LRESULT CALLBACK IEServerSubclassProc(HWND hwnd, UINT msg, WPARAM wP, LPARAM lP) {
     /* Get our container's data via the stored property */
     MDViewData* d = (MDViewData*)GetPropW(hwnd, L"MDViewData");
@@ -942,7 +956,7 @@ static LRESULT CALLBACK IEServerSubclassProc(HWND hwnd, UINT msg, WPARAM wP, LPA
             case 'D':
                 toggle_color_theme(d); return 0;
             case 'T':
-                exec_js(d->pBrowser, L"ttoc()"); return 0;
+                toggle_toc(d); return 0;
             case 'F':
                 exec_js(d->pBrowser, L"sf()"); return 0;
             case 'P':
@@ -984,28 +998,15 @@ static LRESULT CALLBACK IEServerSubclassProc(HWND hwnd, UINT msg, WPARAM wP, LPA
             return 0;
         }
         
-        /* Escape: the IE control eats it, so forward to TC's lister parent */
         if (wP == VK_ESCAPE) {
-            if (hasState && (st.findVisible || st.tocVisible || st.helpVisible)) {
-                close_html_overlays(d);
-                return 0;
-            }
-            HWND parent = GetParent(GetParent(GetParent(hwnd))); /* IE_Server -> Shell DocObj -> Shell Embed -> our container -> TC lister */
-            if (!parent) parent = GetParent(GetParent(hwnd));
-            /* Walk up to find TC's lister window and send Escape */
-            HWND w = hwnd;
-            while (w) {
-                HWND p = GetParent(w);
-                if (!p) break;
-                /* Send to the topmost parent we can find */
-                w = p;
-            }
-            if (w) PostMessageW(w, WM_KEYDOWN, VK_ESCAPE, lP);
+            if (hasState && (st.findVisible || st.helpVisible))
+                exec_js(d->pBrowser, L"mdvCloseOverlays()");
+            else
+                forward_key_to_lister(hwnd, wP, lP);
             return 0;
         }
     }
 
-    
     if (msg == WM_CONTEXTMENU) {
         int x = GET_X_LPARAM(lP);
         int y = GET_Y_LPARAM(lP);
@@ -3023,7 +3024,7 @@ static void build_js(StrBuf* sb, ViewMode view, int wrap, int zoomPercent, int f
     "function mdvRawPane(){return document.getElementById('mdv-raw-pane')}"
     "function mdvIsSplit(){return mdvViewMode===2}"
     "function mdvUsingSource(){return mdvViewMode===1||(mdvIsSplit()&&mdvRawActive)}"
-    "function mdvScrollPane(){return mdvViewMode===1?mdvRawPane():mdvIsSplit()?mdvRenderPane():null}"
+    "function mdvScrollPane(){return mdvViewMode===1?mdvRawPane():(mdvIsSplit()||mdvTocEnabled())?mdvRenderPane():null}"
     "function mdvScrollY(){var p=mdvScrollPane(),de=document.documentElement,b=document.body;if(p)return p.scrollTop;return (window.pageYOffset||((de&&de.scrollTop)||0)||((b&&b.scrollTop)||0));}"
     "function mdvSetScrollY(y){var p=mdvScrollPane();y=Math.max(0,y);if(p)p.scrollTop=y;else window.scrollTo(0,y);}"
     "function mdvScrollElToTop(el,pad){var st;if(!el)return;pad=(pad||0);st=mdvScrollY();mdvSetScrollY(el.getBoundingClientRect().top+st-pad)}"
@@ -3121,7 +3122,6 @@ static void build_js(StrBuf* sb, ViewMode view, int wrap, int zoomPercent, int f
     "function mdvQSA(root,sel){var out=[],i,j,nodes,blocks,svgs;root=root||document;"
     "if(root.querySelectorAll){try{return root.querySelectorAll(sel)}catch(ex){}}"
     "if(sel==='.hl')return mdvByClass(root,'hl');"
-    "if(sel==='.ti')return mdvByClass(root,'ti');"
     "if(sel==='.ln-code')return mdvByClass(root,'ln-code');"
     "if(sel==='pre')return root.getElementsByTagName('pre');"
     "if(sel==='pre,blockquote'){nodes=mdvToArray(root.getElementsByTagName('pre'));blocks=root.getElementsByTagName('blockquote');for(i=0;i<blocks.length;i++)nodes.push(blocks[i]);return nodes;}"
@@ -3188,17 +3188,17 @@ static void build_js(StrBuf* sb, ViewMode view, int wrap, int zoomPercent, int f
     "}}"
     "mdvSetScrollY(y);usv();toast(ln?'Line numbers ON':'Line numbers OFF')}"
 
-    /* TOC */
-    "function btoc(){var toc=document.getElementById('mdv-toc');"
-    "var hs=mdvQSA(document,'h1[id],h2[id],h3[id],h4[id],h5[id],h6[id]');"
-    "var old=mdvQSA(toc,'.ti');for(var i=0;i<old.length;i++)old[i].parentNode.removeChild(old[i]);"
+    /* The body class is the preference. CSS hides the panel temporarily in Code. */
+    "function mdvTocEnabled(){return mdvHasClass(document.body,'mdv-toc-open')}"
+    "function btoc(){var toc=document.getElementById('mdv-toc');if(toc._mdvReady)return;"
+    "var hs=mdvQSA(document.getElementById('mdv-ct'),'h1[id],h2[id],h3[id],h4[id],h5[id],h6[id]');"
     "for(var i=0;i<hs.length;i++){var h=hs[i],a=document.createElement('a');"
     "a.className='ti t'+h.tagName.charAt(1);a.innerText=h.innerText;a.href='#'+h.id;"
-    "a.onclick=(function(id){return function(e){e.preventDefault?e.preventDefault():e.returnValue=false;var el=document.getElementById(id);if(el)mdvScrollElToTop(el,12)}})(h.id);"
-    "toc.appendChild(a)}initLinkTooltips()}"
-    "function ttoc(){if(mdvViewMode===1)return;var toc=document.getElementById('mdv-toc');"
-    "if(toc.className.indexOf('on')>=0){toc.className='';document.body.style.marginRight='0'}"
-    "else{btoc();toc.className='on';document.body.style.marginRight='280px'}usv()}"
+    "a.onclick=mdvHandleLinkClick;a.title='#'+h.id;toc.appendChild(a)}toc._mdvReady=true}"
+    "function ttoc(){if(mdvViewMode===1)return;var b=document.body,y=mdvScrollY();"
+    "if(mdvTocEnabled())b.className=b.className.replace(/\\bmdv-toc-open\\b/g,'');"
+    "else{b.className+=' mdv-toc-open';btoc()}"
+    "syncMermaidTypography();fitImages();mdvSetScrollY(y);up()}"
 
     /* Link tooltip preview */
     "function mdvLinkTitleText(a){var href,raw;if(!a)return '';"
@@ -3441,7 +3441,7 @@ static void build_js(StrBuf* sb, ViewMode view, int wrap, int zoomPercent, int f
     "function mdvApplyWrap(){var b=document.body,c=(b.className||'').replace(/\\bmdv-wrap\\b/g,'');"
     "b.className=c+(mdvWordWrap?' mdv-wrap':'');if(mdvWordWrap)mdvRawPane().scrollLeft=0;}"
     "function mdvToggleWrap(){mdvWordWrap=mdvWordWrap?0:1;mdvApplyWrap();up();toast(mdvWordWrap?'Source word wrap ON':'Source word wrap OFF');}"
-    "function mdvSetView(mode){var b=document.body,r=mdvRawPane(),old=mdvViewMode,c,toc,query=flq;"
+    "function mdvSetView(mode){var b=document.body,r=mdvRawPane(),old=mdvViewMode,c,query=flq;"
     "if(mode===old)return;"
     "if(old!==1)mdvPreviewY=mdvScrollY();"
     "if(old!==0){mdvSourceY=r.scrollTop;mdvSourceX=r.scrollLeft;}"
@@ -3449,7 +3449,7 @@ static void build_js(StrBuf* sb, ViewMode view, int wrap, int zoomPercent, int f
     "mdvRawSelStart=mdvRawSelEnd=-1;mdvRawDragging=mdvRenderDragging=0;mdvRestorePaneSelectability();"
     "c=(b.className||'').replace(/\\b(?:mdv-split|mdv-code)\\b/g,'').replace(/^\\s+|\\s+$/g,'');"
     "b.className=c+(mode===2?' mdv-split':mode===1?' mdv-code':'');"
-    "if(mode===1){toc=document.getElementById('mdv-toc');if(toc)toc.className='';b.style.marginRight='0';}"
+    "if(old===1&&mdvTocEnabled())btoc();"
     "mdvSourceZoom();"
     "if(mode!==1){if(old===1){initMermaid();initCollapse();}syncMermaidTypography();fitImages();}"
     "if(mode!==0){r.scrollTop=mdvSourceY;r.scrollLeft=mdvWordWrap?0:mdvSourceX;}"
@@ -5607,12 +5607,15 @@ static void build_js(StrBuf* sb, ViewMode view, int wrap, int zoomPercent, int f
     "function syncMermaidTypography(){return;}"
     "function initMermaid(){return;}"
 #endif
+    "function mdvCloseOverlays(){var h=document.getElementById('mdv-help'),fb=document.getElementById('mdv-fb');"
+    "if(!mdvHasClass(fb,'on')&&!mdvHasClass(h,'on'))return false;"
+    "hf();h.className='';return true}"
     "function pd(e){if(e.preventDefault)e.preventDefault();else e.returnValue=false}"
     "document.onkeydown=function(e){"
     "e=e||window.event;var c=e.ctrlKey||e.metaKey,k=e.keyCode;"
     "var inp=document.getElementById('mdv-fi'),ae=document.activeElement,inFind=inFindBar(ae);"
     "if(inFind){"
-    "if(k===27){pd(e);hf();return false}"
+    "if(k===27){pd(e);mdvCloseOverlays();return false}"
     "if(k===13){pd(e);return fstep(e.shiftKey?1:0)}"
     "if(k===118){pd(e);return f7f()}"
     "if(k===114){pd(e);return hkf(e.shiftKey?1:0)}"
@@ -5620,7 +5623,7 @@ static void build_js(StrBuf* sb, ViewMode view, int wrap, int zoomPercent, int f
     "if(c&&(k===187||k===107)){pd(e);zi();return false}"
     "if(c&&(k===189||k===109)){pd(e);zo();return false}"
     "if(c&&(k===48||k===96)){pd(e);zr();return false}"
-    "if(c&&k===84){pd(e);ttoc();return false}"
+    "if(c&&k===84){pd(e);if(mdvViewMode!==1){ttoc();document.title='MDVTOC:'+(mdvTocEnabled()?1:0)}return false}"
     "if(c&&k===70){pd(e);sf();return false}"
     "if(c&&k===80){pd(e);window.print();return false}"
     "if(c&&k===71){pd(e);mdvSetScrollY(0);return false}"
@@ -5633,8 +5636,7 @@ static void build_js(StrBuf* sb, ViewMode view, int wrap, int zoomPercent, int f
     "if(k===112||(c&&k===191)){pd(e);th();return false}"
     "if(k===118){pd(e);return f7f()}"
     "if(k===114){pd(e);return hkf(e.shiftKey?1:0)}"
-    "if(k===27){hf();document.getElementById('mdv-toc').className='';document.body.style.marginRight='0';"
-    "document.getElementById('mdv-help').className='';return false}"
+    "if(k===27&&mdvCloseOverlays()){pd(e);return false}"
     "};"
 
     /* The script follows the document content. Do not wait for images to lay out text. */
@@ -5658,6 +5660,7 @@ static void build_js(StrBuf* sb, ViewMode view, int wrap, int zoomPercent, int f
     "if(rawp){rawp.onmousedown=mdvRawDragStart;rawp.onmousemove=mdvRawDragMove;rawp.onmouseup=mdvRawDragEnd;rawp.onselectstart=function(){return !mdvRenderDragging};rawp.oncontextmenu=mdvRawDragStart;rawp.onscroll=up;}"
     "document.onmouseup=function(e){if(mdvRawDragging)mdvRawDragEnd(e||window.event);else if(mdvRenderDragging)mdvEndPaneDrag();return true};"
     "if(mdvViewMode!==1){fitImages();initMermaid();}shAll();initCollapse();initDetailsFallback();initLinkTooltips();"
+    "if(mdvViewMode!==1&&mdvTocEnabled())btoc();"
     "if(ln){ln=0;tl();}"
     "usv();"
     "ucc();"
@@ -5686,10 +5689,8 @@ static const char* get_ui(void) {
     "<label class=\"mdv-fopt\" title=\"Only search after Start searching is pressed\"><input id=\"mdv-fmanual\" type=\"checkbox\"> Disable search as you type</label>"
     "</div>"
     "</div>"
-    "<div id=\"mdv-char\"></div>"
-    "<div id=\"mdv-raw-char\"></div>"
     "<div id=\"mdv-status\"></div>"
-    "<div id=\"mdv-toc\"><div id=\"mdv-toc-t\">Table of Contents</div></div>"
+    "<div id=\"mdv-toc\" class=\"mdv-panel\"><div id=\"mdv-toc-t\">Table of Contents</div></div>"
     "<div id=\"mdv-toast\"></div>"
     "<div id=\"mdv-help\">"
     "<button id=\"mdv-help-close\" onclick=\"th()\" aria-label=\"Close\">&times;</button>"
@@ -5723,7 +5724,7 @@ static const char* get_ui(void) {
     "<div class=\"hrow\"><span>Open find / next result</span><span class=\"hkeys\"><span class=\"kc\">F7</span></span></div>"
     "<div class=\"help-sep\"></div>"
 
-    "<div class=\"hrow\"><span>Close find / TOC / help</span><span class=\"hkeys\"><span class=\"kc\">Esc</span></span></div>"
+    "<div class=\"hrow\"><span>Close find or help, otherwise close viewer</span><span class=\"hkeys\"><span class=\"kc\">Esc</span></span></div>"
     "<div class=\"hrow\"><span>This help</span><span class=\"hkeys\"><span class=\"kc\">F1</span></span></div>"
     "<div class=\"help-sep\"></div>"
 
@@ -5917,7 +5918,7 @@ static void save_current_settings(IWebBrowser2* pB) {
 /* Both initial load and navigation must start with the final layout, before
    MSHTML can paint any Markdown or wait for images to finish loading. */
 static char* build_document(const char* md, const char* file, int dark, ViewMode view,
-                            int wrap, int zoomPercent, int fitPercent) {
+                            int wrap, int zoomPercent, int fitPercent, int tocVisible) {
     char* body = md_to_html(md, file);
     if (!body) return NULL;
     char* rawHtml = md_to_raw_html(md);
@@ -5934,15 +5935,17 @@ static char* build_document(const char* md, const char* file, int dark, ViewMode
                 "<!DOCTYPE html><html class=\"%s\"><head>"
                 "<meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\">"
                 "<meta charset=\"utf-8\"><style>%s</style></head>"
-                "<body class=\"%s mdv-fit%s%s\">"
+                "<body class=\"%s mdv-fit%s%s%s\">"
                 "<script>if(document.documentMode&&document.documentMode<10)"
                 "document.body.className+=' mdv-legacy-wrap';</script>"
-                "%s<div id=\"mdv-layout\"><div id=\"mdv-render-pane\">"
+                "%s<div id=\"mdv-layout\">"
+                "<div id=\"mdv-char\"></div><div id=\"mdv-raw-char\"></div>"
+                "<div id=\"mdv-render-pane\">"
                 "<div id=\"mdv-ct\" style=\"width:%d%%\">%s</div></div>"
                 "<pre id=\"mdv-raw-pane\">%s</pre></div>%s</body></html>",
                 dark ? "mdv-dark" : "mdv-light", cssBuf.data, dark ? "mdv-dark dark" : "mdv-light",
                 wrap ? " mdv-wrap" : "", view==VIEW_SPLIT ? " mdv-split" : view==VIEW_CODE ? " mdv-code" : "",
-                ui, fitPercent, body, rawHtml, jsBuf.data);
+                tocVisible ? " mdv-toc-open" : "", ui, fitPercent, body, rawHtml, jsBuf.data);
         }
     }
     free(body);
@@ -5961,13 +5964,15 @@ static int load_file_into_existing_view(MDViewData* d, const char* fileUtf8) {
     int wrap=g_settings.wordWrap;
     int zoomPercent=g_settings.zoomPercent;
     int fitPercent=g_settings.fitPercent;
+    int tocVisible=g_settings.tocVisible;
     if (get_html_state(d,&state)) {
         d->viewMode=(ViewMode)state.viewMode;
         wrap=state.wordWrap;
         zoomPercent=state.zoomPercent;
         fitPercent=state.fitPercent;
+        tocVisible=state.tocVisible;
     }
-    char* full = build_document(md,fileUtf8,dark,d->viewMode,wrap,zoomPercent,fitPercent);
+    char* full = build_document(md,fileUtf8,dark,d->viewMode,wrap,zoomPercent,fitPercent,tocVisible);
     if (!full) {
         free(md);
         return LISTPLUGIN_ERROR;
@@ -6010,7 +6015,7 @@ static LRESULT CALLBACK ContainerWndProc(HWND hwnd, UINT msg, WPARAM wP, LPARAM 
         return 0;
     case WM_TIMER:
         if (d && wP == MDVIEW_SYNC_TIMER_ID && d->pBrowser) {
-            handle_pending_link_command(d);
+            handle_pending_command(d);
             DWORD now=GetTickCount();
             if (now-d->themeCheck>=1000) {
                 d->themeCheck=now;
@@ -6096,7 +6101,7 @@ __declspec(dllexport) HWND __stdcall ListLoad(HWND pw, char* file, int flags) {
     char* md=read_file_utf8(file); if(!md)return NULL;
     int dark = resolve_color_theme(flags);
     char* full = build_document(md,file,dark,VIEW_PREVIEW,g_settings.wordWrap,
-                                g_settings.zoomPercent,g_settings.fitPercent);
+                                g_settings.zoomPercent,g_settings.fitPercent,g_settings.tocVisible);
     if (!full) { free(md); return NULL; }
 
     RECT rc; GetClientRect(pw,&rc);
