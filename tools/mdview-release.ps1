@@ -9,7 +9,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 $project = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).ProviderPath
-$remote = 'https://github.com/jumpifequal/mdview-for-Total-Commander.git'
+$repositoryUrl = 'https://github.com/EKataskin/mdview'
+$remote = "$repositoryUrl.git"
 
 function Get-SourceVersion([string] $Header) {
     $version = [regex]::Match((Get-Content -Raw -LiteralPath $Header),
@@ -258,7 +259,7 @@ try {
                 Invoke-Git @('-C', $checkout, 'push', 'origin', 'HEAD:refs/heads/main') 'Push release commit to GitHub main'
                 $commit = Confirm-PublishedCommit $checkout
                 Write-Host "Verified MDView $version on GitHub main."
-                Write-Host "https://github.com/jumpifequal/mdview-for-Total-Commander/commit/$commit"
+                Write-Host "$repositoryUrl/commit/$commit"
             } else {
                 Write-Host "MDView $version source is ready. No commit or push was made."
             }
